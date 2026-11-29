@@ -16,8 +16,8 @@ import {
 const ORDERS_CHANNEL = "1576724799495868536";   // nieuwe bestellingen (staff)
 const LOG_CHANNEL = "1574186411270082680";      // logs + transcripts van gesloten tickets
 const REVIEWS_CHANNEL = "1574521795367665664";  // reviews
-const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij bestellingen en ziet alle tickets
-const TICKET_CATEGORY = "";                     // categorie-ID voor tickets (leeg = zelfde categorie als #bestellingen)
+const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij bestellingen en tickets
+const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in komen
 
 const SERVICES = [
   "Small Custom Bot",
@@ -37,27 +37,22 @@ const KLEUR = { blauw: 0x5865f2, geel: 0xfee75c, groen: 0x57f287, rood: 0xed4245
 const geenPings = { parse: [] };
 
 // veldnamen (ook gebruikt om waarden terug te lezen uit embeds)
-const F_KLANT = "👤 Klant";
-const F_DIENST = "📦 Dienst";
-const F_DETAILS = "📝 Details";
-const F_BEHANDELD = "🛠️ Behandeld door";
+const F_KLANT = "Klant";
+const F_DIENST = "Dienst";
+const F_DETAILS = "Details";
+const F_BEHANDELD = "Behandeld door";
 
 const isStaff = (i) => Boolean(i.memberPermissions?.has(P.ManageMessages));
 const veld = (embed, naam) => embed?.fields?.find((f) => f.name === naam)?.value;
-const quote = (tekst) => tekst.replace(/\n/g, "\n> ").replace(/^/, "> ");
+const quote = (tekst) => `> ${tekst.replace(/\n/g, "\n> ")}`;
 const tijd = (d) =>
   d.toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam", dateStyle: "short", timeStyle: "medium" });
 
 const ticketKnoppen = (behandeld) =>
   new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("t_claim")
-      .setLabel("Behandelen")
-      .setEmoji("🙋")
-      .setStyle(ButtonStyle.Success)
-      .setDisabled(behandeld),
-    new ButtonBuilder().setCustomId("t_close").setLabel("Sluiten").setEmoji("🔒").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("t_transcript").setLabel("Transcript").setEmoji("📄").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId("t_claim").setLabel("Behandelen").setStyle(ButtonStyle.Success).setDisabled(behandeld),
+    new ButtonBuilder().setCustomId("t_close").setLabel("Sluiten").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId("t_transcript").setLabel("Transcript").setStyle(ButtonStyle.Secondary)
   );
 
 async function maakTranscript(channel) {
@@ -126,7 +121,7 @@ export default function setupOrders(client) {
       if (!user || !member) {
         const e = EmbedBuilder.from(order)
           .setColor(KLEUR.rood)
-          .setFooter({ text: "Klant niet gevonden (server verlaten?)" });
+          .setFooter({ text: "Klant niet gevonden, mogelijk heeft hij de server verlaten." });
         return i.editReply({ embeds: [e], components: [] });
       }
 
@@ -158,39 +153,53 @@ export default function setupOrders(client) {
       const ticketEmbed = new EmbedBuilder()
         .setColor(KLEUR.blauw)
         .setAuthor({ name: user.username, iconURL: user.displayAvatarURL() })
-        .setTitle(`🎫 Ticket · ${dienst}`)
-        .setDescription("Welkom! Een teamlid pakt je bestelling zo op.\nHeb je nog extra info? Typ die gerust hieronder.")
+        .setTitle(`Ticket: ${dienst}`)
+        .setDescription(
+          `Welkom in je ticket, <@${userId}>.\n\n` +
+            `**Hoe gaat het nu verder?**\n` +
+            `> Een teamlid pakt je bestelling zo snel mogelijk op.\n` +
+            `> Daarna bespreken we samen je wensen en sturen we je een prijsopgave.\n\n` +
+            `*Heb je nog extra informatie, voorbeelden of afbeeldingen? Stuur die gerust hier in het ticket.*`
+        )
         .addFields(
           { name: F_KLANT, value: `<@${userId}>`, inline: true },
           { name: F_DIENST, value: dienst, inline: true },
-          { name: F_BEHANDELD, value: "🟡 Nog niemand", inline: true },
+          { name: F_BEHANDELD, value: "*Nog niemand*", inline: true },
           { name: F_DETAILS, value: veld(order, F_DETAILS) || "-" }
         )
         .setFooter({ text: "TS SERVICES" })
         .setTimestamp();
       await channel.send({
-        content: `<@${userId}>`,
+        content: STAFF_ROLE_ID
+          ? `<@&${STAFF_ROLE_ID}> er staat een nieuw ticket klaar om te behandelen.\n<@${userId}>`
+          : `<@${userId}>`,
         embeds: [ticketEmbed],
         components: [ticketKnoppen(false)],
+        allowedMentions: { users: [userId], roles: STAFF_ROLE_ID ? [STAFF_ROLE_ID] : [] },
       });
 
       const bijgewerkt = EmbedBuilder.from(order)
         .setColor(KLEUR.groen)
-        .setFooter({ text: "✅ Geaccepteerd" })
-        .addFields({ name: "✅ Geaccepteerd", value: `Door <@${i.user.id}>\nTicket: ${channel}` });
+        .setFooter({ text: "Geaccepteerd" })
+        .addFields({ name: "Geaccepteerd", value: `Door <@${i.user.id}>\nTicket: ${channel}` });
       await i.editReply({ embeds: [bijgewerkt], components: [] });
 
       const dm = new EmbedBuilder()
         .setColor(KLEUR.groen)
-        .setTitle("✅ Bestelling geaccepteerd")
-        .setDescription(`Je bestelling voor **${dienst}** is geaccepteerd!\nGa naar je ticket: ${channel}`)
+        .setTitle("Bestelling geaccepteerd")
+        .setDescription(
+          `Goed nieuws, je bestelling voor **${dienst}** is geaccepteerd.\n\n` +
+            `> Er is een ticket voor je aangemaakt: ${channel}\n` +
+            `> Een teamlid neemt daar zo contact met je op.\n\n` +
+            `*Heb je alvast aanvullende wensen? Zet die gerust in je ticket.*`
+        )
         .setFooter({ text: "TS SERVICES" });
       await user.send({ embeds: [dm] }).catch(() => {}); // DM's staan soms uit
     } catch (err) {
       console.error("[orders] Ticket maken mislukt:", err);
       const e = EmbedBuilder.from(order)
         .setColor(KLEUR.rood)
-        .setFooter({ text: "❌ Ticket maken mislukt, check de rechten van de bot (kanalen beheren)" });
+        .setFooter({ text: "Ticket maken mislukt. Controleer of de bot kanalen mag beheren." });
       await i.editReply({ embeds: [e], components: [] }).catch(() => {});
     }
   }
@@ -200,7 +209,7 @@ export default function setupOrders(client) {
     const channel = i.channel;
     const oud = i.message.embeds[0];
     await i.update({ components: [] });
-    await channel.send("🔒 Ticket wordt gesloten, een momentje...");
+    await channel.send("Dit ticket wordt over enkele seconden gesloten.");
 
     const eigenaarId = channel.topic?.match(/^ticket:(\d+)/)?.[1];
 
@@ -213,13 +222,13 @@ export default function setupOrders(client) {
 
     const logEmbed = new EmbedBuilder()
       .setColor(KLEUR.rood)
-      .setTitle("🔒 Ticket gesloten")
+      .setTitle("Ticket gesloten")
+      .setDescription(`Het ticket **#${channel.name}** is gesloten.\n*Het volledige transcript staat als bijlage bij dit bericht.*`)
       .addFields(
-        { name: "🎫 Ticket", value: `#${channel.name}`, inline: true },
         { name: F_KLANT, value: eigenaarId ? `<@${eigenaarId}>` : "onbekend", inline: true },
         { name: F_DIENST, value: veld(oud, F_DIENST) || "-", inline: true },
         { name: F_BEHANDELD, value: veld(oud, F_BEHANDELD) || "-", inline: true },
-        { name: "🔒 Gesloten door", value: `<@${i.user.id}>`, inline: true }
+        { name: "Gesloten door", value: `<@${i.user.id}>`, inline: true }
       )
       .setFooter({ text: "TS SERVICES" })
       .setTimestamp();
@@ -241,19 +250,18 @@ export default function setupOrders(client) {
       if (user) {
         const dm = new EmbedBuilder()
           .setColor(KLEUR.blauw)
-          .setTitle("Bedankt voor je bestelling! 💙")
-          .setDescription("Je ticket bij **TS SERVICES** is gesloten.\nWat vond je van onze service? Laat gerust een review achter!")
+          .setTitle("Bedankt voor je bestelling")
+          .setDescription(
+            `Je ticket bij **TS SERVICES** is gesloten.\n\n` +
+              `> Wat vond je van onze service?\n` +
+              `> Met een korte review help je ons en andere klanten enorm.\n\n` +
+              `*Klik hieronder op de knop om een review achter te laten. Je kunt hier ook een transcript van je ticket opvragen.*`
+          )
           .setFooter({ text: "TS SERVICES" });
-        const knoppen = [
-          new ButtonBuilder().setCustomId("r_review").setLabel("Review achterlaten").setEmoji("⭐").setStyle(ButtonStyle.Primary),
-        ];
+        const knoppen = [new ButtonBuilder().setCustomId("r_review").setLabel("Review achterlaten").setStyle(ButtonStyle.Primary)];
         if (logBericht?.attachments.size) {
           knoppen.push(
-            new ButtonBuilder()
-              .setCustomId(`r_transcript_${logBericht.id}`)
-              .setLabel("Transcript")
-              .setEmoji("📄")
-              .setStyle(ButtonStyle.Secondary)
+            new ButtonBuilder().setCustomId(`r_transcript_${logBericht.id}`).setLabel("Transcript").setStyle(ButtonStyle.Secondary)
           );
         }
         await user.send({ embeds: [dm], components: [new ActionRowBuilder().addComponents(knoppen)] }).catch(() => {});
@@ -270,27 +278,32 @@ export default function setupOrders(client) {
         const embed = new EmbedBuilder()
           .setColor(KLEUR.geel)
           .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
-          .setTitle("🛒 Nieuwe bestelling")
+          .setTitle("Nieuwe bestelling")
+          .setDescription(
+            `Er is een nieuwe bestelling geplaatst.\n` +
+              `*Accepteer de bestelling om automatisch een ticket aan te maken, of wijs hem af met een reden.*`
+          )
           .addFields(
             { name: F_KLANT, value: `<@${i.user.id}>`, inline: true },
             { name: F_DIENST, value: i.options.getString("dienst"), inline: true },
             { name: F_DETAILS, value: quote(i.options.getString("details")) }
           )
-          .setFooter({ text: "⏳ Wacht op staff" })
+          .setFooter({ text: "Wacht op staff" })
           .setTimestamp();
         const rij = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId(`o_accept_${i.user.id}`).setLabel("Accepteren").setEmoji("✅").setStyle(ButtonStyle.Success),
-          new ButtonBuilder().setCustomId(`o_decline_${i.user.id}`).setLabel("Afwijzen").setEmoji("✖️").setStyle(ButtonStyle.Danger)
+          new ButtonBuilder().setCustomId(`o_accept_${i.user.id}`).setLabel("Accepteren").setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId(`o_decline_${i.user.id}`).setLabel("Afwijzen").setStyle(ButtonStyle.Danger)
         );
         const ch = await client.channels.fetch(ORDERS_CHANNEL);
         await ch.send({
-          content: STAFF_ROLE_ID ? `<@&${STAFF_ROLE_ID}> er is een nieuwe bestelling!` : undefined,
+          content: STAFF_ROLE_ID ? `<@&${STAFF_ROLE_ID}> er is een nieuwe bestelling om te beoordelen.` : undefined,
           embeds: [embed],
           components: [rij],
           allowedMentions: { roles: STAFF_ROLE_ID ? [STAFF_ROLE_ID] : [], users: [] },
         });
         return i.reply({
-          content: "✅ Je bestelling is doorgegeven! Zodra we hem accepteren krijg je een ticket.",
+          content:
+            "**Je bestelling is doorgegeven.**\n> Zodra een teamlid hem accepteert, maken we een ticket voor je aan en krijg je een bericht van ons.",
           ephemeral: true,
         });
       }
@@ -301,7 +314,7 @@ export default function setupOrders(client) {
 
         // bestelling accepteren / afwijzen (staff)
         if (id.startsWith("o_accept_") || id.startsWith("o_decline_")) {
-          if (!isStaff(i)) return i.reply({ content: "⛔ Alleen staff kan dit doen.", ephemeral: true });
+          if (!isStaff(i)) return i.reply({ content: "Alleen staff kan dit doen.", ephemeral: true });
           const [, actie, userId] = id.split("_");
           if (actie === "accept") return accepteer(i, userId);
 
@@ -322,24 +335,27 @@ export default function setupOrders(client) {
 
         // ticketknoppen (staff)
         if (id.startsWith("t_")) {
-          if (!isStaff(i)) return i.reply({ content: "⛔ Alleen staff kan dit doen.", ephemeral: true });
+          if (!isStaff(i)) return i.reply({ content: "Alleen staff kan dit doen.", ephemeral: true });
 
           if (id === "t_claim") {
             const oud = i.message.embeds[0];
             const velden = oud.fields.map((f) => ({
               name: f.name,
-              value: f.name === F_BEHANDELD ? `🟢 <@${i.user.id}>` : f.value,
+              value: f.name === F_BEHANDELD ? `<@${i.user.id}>` : f.value,
               inline: f.inline,
             }));
             const embed = EmbedBuilder.from(oud).setFields(velden);
             await i.update({ embeds: [embed], components: [ticketKnoppen(true)] });
-            return i.channel.send({ content: `🙋 <@${i.user.id}> behandelt dit ticket.`, allowedMentions: geenPings });
+            return i.channel.send({
+              content: `<@${i.user.id}> behandelt dit ticket.`,
+              allowedMentions: geenPings,
+            });
           }
 
           if (id === "t_transcript") {
             await i.deferReply({ ephemeral: true });
             const bestand = await maakTranscript(i.channel);
-            return i.editReply({ content: "📄 Transcript tot nu toe:", files: [bestand] });
+            return i.editReply({ content: "Transcript tot nu toe:", files: [bestand] });
           }
 
           if (id === "t_close") return sluit(i);
@@ -379,7 +395,7 @@ export default function setupOrders(client) {
           const bijlage = bericht?.attachments.first();
           if (!bijlage) return i.editReply("Het transcript is niet meer beschikbaar.");
           return i.editReply({
-            content: "📄 Hier is je transcript:",
+            content: "Hier is het transcript van je ticket:",
             files: [new AttachmentBuilder(bijlage.url, { name: bijlage.name })],
           });
         }
@@ -387,22 +403,28 @@ export default function setupOrders(client) {
 
       // ===== Afwijzing met reden =====
       if (i.isModalSubmit() && i.customId.startsWith("o_reason_")) {
-        if (!isStaff(i)) return i.reply({ content: "⛔ Alleen staff kan dit doen.", ephemeral: true });
+        if (!isStaff(i)) return i.reply({ content: "Alleen staff kan dit doen.", ephemeral: true });
         const userId = i.customId.split("_")[2];
         const reden = i.fields.getTextInputValue("reden");
+        const order = i.message.embeds[0];
+        const dienst = veld(order, F_DIENST) || "je bestelling";
 
-        const embed = EmbedBuilder.from(i.message.embeds[0])
+        const embed = EmbedBuilder.from(order)
           .setColor(KLEUR.rood)
-          .setFooter({ text: "❌ Afgewezen" })
-          .addFields({ name: "❌ Afgewezen", value: `Door <@${i.user.id}>\n**Reden:**\n${quote(reden)}` });
+          .setFooter({ text: "Afgewezen" })
+          .addFields({ name: "Afgewezen", value: `Door <@${i.user.id}>\n**Reden**\n${quote(reden)}` });
         await i.update({ embeds: [embed], components: [] });
 
         const user = await client.users.fetch(userId).catch(() => null);
         const dm = new EmbedBuilder()
           .setColor(KLEUR.rood)
-          .setTitle("❌ Bestelling afgewezen")
-          .setDescription(`Helaas is je bestelling bij **TS SERVICES** afgewezen.\n\n**Reden:**\n${quote(reden)}`)
-          .setFooter({ text: "Vragen? Maak een ticket in de server." });
+          .setTitle("Bestelling afgewezen")
+          .setDescription(
+            `Helaas hebben we je bestelling voor **${dienst}** moeten afwijzen.\n\n` +
+              `**Reden**\n${quote(reden)}\n\n` +
+              `*Heb je vragen of wil je de bestelling aanpassen? Maak dan een ticket aan in de server, dan helpen we je verder.*`
+          )
+          .setFooter({ text: "TS SERVICES" });
         await user?.send({ embeds: [dm] }).catch(() => {});
         return;
       }
@@ -417,8 +439,8 @@ export default function setupOrders(client) {
         const embed = new EmbedBuilder()
           .setColor(KLEUR.goud)
           .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
-          .setTitle("⭐ Nieuwe review")
-          .setDescription(`${"⭐".repeat(sterren)}${"☆".repeat(5 - sterren)}  **${sterren}/5**\n\n${quote(tekst)}`)
+          .setTitle("Nieuwe review")
+          .setDescription(`**${"★".repeat(sterren)}${"☆".repeat(5 - sterren)}**  ${sterren}/5\n\n${quote(tekst)}`)
           .setFooter({ text: "TS SERVICES" })
           .setTimestamp();
         const ch = await client.channels.fetch(REVIEWS_CHANNEL);
@@ -430,9 +452,9 @@ export default function setupOrders(client) {
             .filter((c) => c.customId !== "r_review")
             .map((c) => ButtonBuilder.from(c));
           await i.update({ components: rest.length ? [new ActionRowBuilder().addComponents(rest)] : [] });
-          return i.followUp("⭐ Bedankt voor je review!");
+          return i.followUp("**Bedankt voor je review!**\n> Je feedback helpt ons om onze service te verbeteren.");
         }
-        return i.reply("⭐ Bedankt voor je review!");
+        return i.reply("**Bedankt voor je review!**");
       }
     } catch (err) {
       console.error("[orders] fout:", err);

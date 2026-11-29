@@ -38,12 +38,23 @@ Diensten en prijzen (alle prijzen zijn "vanaf", de echte prijs hangt af van je w
 - Premium Server: vanaf €11,50. 25-40 rollen, 30-45 kanalen, 12-18 categorieën, ticketbot, moderatiebot, welkomstbot, verificatiesysteem, automatische moderatie.
 - Ultimate Server: vanaf €15. 40-60 rollen, 45-70 kanalen, 18-25 categorieën, volledig aangepaste machtigingen, ticketbot, moderatiebot, welkomstbot, verificatiesysteem, beveiligingssysteem, automatische moderatie en extra automatisering.
 - Ook mogelijk: BDFD scripts en commands, ticket- en verificatiesystemen, moderatie en beveiliging.
+- Eigen script of systeem voor je bot: weet je niet hoe je het maakt? Maak een ticket, dan bespreken we de prijs op basis van de grootte.
+- AI-systeem voor jouw Discord-server: vanaf €5. Leden kunnen vragen stellen en krijgen direct antwoord. De prijs hangt af van je wensen en functies.
+
+AI-systeem voor jouw server (wat je krijgt):
+- AI in een eigen Discord-kanaal.
+- Beantwoordt normale vragen.
+- Kent jouw serverinformatie en regels.
+- Eigen AI-instellingen en persoonlijkheid.
+- Geheugen van gesprekken mogelijk.
+Hosting via TS SERVICES: 30 dagen hosting inbegrepen en de bot wordt door ons beheerd.
+Eigen hosting: je host en beheert het zelf, slechts €0,50 extra.
 
 Hosting van custom bots:
 Bij een custom bot zit 30 dagen hosting via TS SERVICES inbegrepen. De bot wordt dan door TS SERVICES beheerd en hosting verlengen kan. Wil je de bot zelf beheren, dan kan volledige overdracht (broncode en botbestanden) tegen een meerprijs.
 
 Betaalmethodes:
-Voor bestellingen bij TS SERVICES accepteren we Discord Gift, giftcards en Tikkie. Met vragen over betalingen kun je een ticket maken, het team helpt dan verder.
+Voor bestellingen bij TS SERVICES accepteren we Discord Gift, giftcards, Tikkie en PayPal. Met vragen over betalingen kun je een ticket maken, het team helpt dan verder.
 
 Ticketsoorten (in het ticketkanaal kies je met een knop het juiste ticket):
 - Bestelling: voor het bestellen van een dienst of product.

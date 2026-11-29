@@ -1,5 +1,6 @@
 import { Client, GatewayIntentBits } from "discord.js";
 import setupOrders from "./orders.js";
+import setupStats from "./stats.js";
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
@@ -107,7 +108,8 @@ if (!DISCORD_TOKEN || !GROQ_API_KEY || !CHANNEL_ID) {
     ],
   });
 
-  setupOrders(client); // /bestel en /review
+  setupOrders(client); // /bestel, tickets en reviews
+  setupStats(client);  // live statistieken
 
   const lastUsed = new Map();   // userId -> tijdstip laatste vraag
   const geheugen = new Map();   // userId -> { berichten: [], tijd }

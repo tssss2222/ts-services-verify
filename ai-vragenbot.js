@@ -1,4 +1,5 @@
 import { Client, GatewayIntentBits } from "discord.js";
+import setupOrders from "./orders.js";
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
@@ -94,6 +95,8 @@ if (!DISCORD_TOKEN || !GROQ_API_KEY || !CHANNEL_ID) {
       GatewayIntentBits.MessageContent,
     ],
   });
+
+  setupOrders(client); // /bestel en /review
 
   const lastUsed = new Map();   // userId -> tijdstip laatste vraag
   const geheugen = new Map();   // userId -> { berichten: [], tijd }

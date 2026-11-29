@@ -17,11 +17,33 @@ jobs:
         env:
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
           ACTOR: ${{ github.actor }}
+          AVATAR: ${{ github.event.sender.avatar_url }}
           REPO: ${{ github.repository }}
           TITLE: ${{ github.event.head_commit.message || github.event.pull_request.title || github.event.issue.title || github.event.release.name }}
           URL: ${{ github.event.head_commit.url || github.event.pull_request.html_url || github.event.issue.html_url || github.event.release.html_url }}
         run: |
-          jq -n --arg title "$EVENT in $REPO" --arg desc "$TITLE" --arg url "$URL" --arg actor "$ACTOR" \
-            '{username:"TS SERVICES", embeds:[{title:$title, description:$desc, url:$url, color:5793266, footer:{text:$actor}}]}' \
+          case "$EVENT" in
+            push) LABEL="🔨 Nieuwe push"; COLOR=5793266 ;;
+            issues) LABEL="🐛 Nieuw issue"; COLOR=15548997 ;;
+            release) LABEL="🚀 Nieuwe release"; COLOR=5763719 ;;
+            pull_request)
+              if [ "$MERGED" = "true" ]; then LABEL="🟣 PR samengevoegd"; COLOR=10181046
+              elif [ "$ACTION" = "closed" ]; then LABEL="⚪ PR gesloten"; COLOR=9807270
+              else LABEL="🔀 Nieuwe PR"; COLOR=15844367; fi ;;
+            *) LABEL="ℹ️ $EVENT"; COLOR=5793266 ;;
+          esac
+          jq -n --arg label "$LABEL" --arg desc "$TITLE" --arg url "$URL" \
+                --arg actor "$ACTOR" --arg avatar "$AVATAR" --arg repo "$REPO" --argjson color "$COLOR" \
+            '{username:"TS SERVICES", embeds:[{
+               title:$label,
+               description:($desc|.[0:300]),
+               url:$url,
+               color:$color,
+               author:{name:$actor, icon_url:$avatar},
+               footer:{text:$repo},
+               timestamp:(now|todate)
+             }]}' \
           | curl -sS -H "Content-Type: application/json" -d @- "$WEBHOOK"

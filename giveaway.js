@@ -84,11 +84,9 @@ async function opslaan(data) {
  *  OPMAAK
  * ============================================================ */
 
-// Bovenaan: alleen het server-logo (naam is een onzichtbaar teken). De grote titel staat als "# kop" in de beschrijving.
-const basisEmbed = (guild) => {
-  const embed = new EmbedBuilder()
-    .setColor(KLEUR)
-    .setAuthor({ name: "\u200b", iconURL: guild?.iconURL({ size: 128 }) ?? undefined });
+// De grote titel staat als "# kop" in de beschrijving.
+const basisEmbed = () => {
+  const embed = new EmbedBuilder().setColor(KLEUR);
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
 };

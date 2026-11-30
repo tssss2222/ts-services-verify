@@ -85,6 +85,14 @@ const tijd = (d) =>
 const maakRef = () => Date.now().toString(36).slice(-5).toUpperCase();
 const refUit = (embed) => veld(embed, F_REF)?.replace("#", "");
 const betaalTekst = (p) => `${p.tekst} ${p.naam}`;
+// kanaalnaam: kleine letters, cijfers en streepjes (bijv. "Small Custom Bot" -> "small-custom-bot")
+const slug = (t) =>
+  String(t || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 
 const ticketKnoppen = (behandeld) =>
   new ActionRowBuilder().addComponents(
@@ -162,10 +170,10 @@ const bannerBestand = () => {
 const panelEmbed = (metBanner) => {
   const embed = new EmbedBuilder()
     .setColor(KLEUR)
-    .setTitle("• Ticket Panel")
+    .setTitle("<:emoji_2:1573846052879212544> Ticket Panel")
     .setDescription(
       `> Welkom bij de ticketservice van **TS SERVICES**!\n` +
-        `>\n` +
+        `> \n` +
         `> Heb je een vraag, wil je een bestelling plaatsen of heb je hulp nodig? Open hieronder eenvoudig een ticket.\n\n` +
         CATEGORIES.map((c) => `**${c.naam}**\n${c.uitleg}`).join("\n\n") +
         `\n\n> Kies hieronder het juiste ticket en ons team helpt je zo snel mogelijk!`
@@ -275,7 +283,7 @@ export default function setupOrders(client) {
     }
 
     const channel = await guild.channels.create({
-      name: `ticket-${user.username}`.slice(0, 90),
+      name: `${slug(dienst) || "ticket"}-${slug(user.username) || "klant"}`.slice(0, 90), // onderwerp-gebruiker
       type: ChannelType.GuildText,
       parent: TICKET_CATEGORY || undefined,
       topic: `ticket:${userId}`,

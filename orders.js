@@ -11,6 +11,9 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from "discord.js";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 // ====== INSTELLEN ======
 const ORDERS_CHANNEL = "1576724799495868536";   // nieuwe bestellingen (staff)
@@ -20,6 +23,8 @@ const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij b
 const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in komen
 const BESTEL_COOLDOWN_MS = 2 * 60_000;          // wachttijd tussen twee bestellingen van dezelfde klant
 const PANEL_COMMAND = "!panel";                 // typ dit in een kanaal om het ticketpaneel neer te zetten
+const BANNER_URL = "";                          // makkelijkst: plak hier de link van de banner (zie uitleg), dan werkt het altijd
+const BANNER_BESTAND = "ts-services-kerst-banner.gif"; // alternatief: dit bestand naast orders.js (of in de hoofdmap van de bot)
 
 const KLEUR = 0x00bfff; // alle embeds
 const GEEL = 0xfee75c;  // reviews
@@ -28,10 +33,10 @@ const ROOD = 0xed4245;  // afgewezen
 
 // Categorieën in het paneel
 const CATEGORIES = [
-  { key: "bestellen", naam: "Bestellen", kort: "Bestel een van onze diensten", emoji: "🛒" },
-  { key: "vragen", naam: "Vragen", kort: "Stel je vraag aan ons team", emoji: "❓", extraLabel: "Onderwerp (optioneel)", extraHint: "Bijvoorbeeld: prijzen, levertijd, werkwijze" },
-  { key: "partnerschap", naam: "Partnerschap", kort: "Samenwerken met TS SERVICES", emoji: "🤝", extraLabel: "Link naar je server of project", extraHint: "Bijvoorbeeld: een Discord-uitnodiging of website" },
-  { key: "overig", naam: "Overig", kort: "Iets anders? Dat kan hier", emoji: "💬", extraLabel: "Onderwerp (optioneel)", extraHint: "Waar gaat het ongeveer over?" },
+  { key: "bestellen", naam: "Bestellen", kort: "Bestel een van onze diensten", uitleg: "Voor het bestellen van onze diensten.", emoji: "🛒" },
+  { key: "vragen", naam: "Vragen", kort: "Stel je vraag aan ons team", uitleg: "Voor vragen, problemen of hulp.", emoji: "❓", extraLabel: "Onderwerp (optioneel)", extraHint: "Bijvoorbeeld: prijzen, levertijd, werkwijze" },
+  { key: "partnerschap", naam: "Partnerschap", kort: "Samenwerken met TS SERVICES", uitleg: "Voor partnerships en samenwerkingen.", emoji: "🤝", extraLabel: "Link naar je server of project", extraHint: "Bijvoorbeeld: een Discord-uitnodiging of website" },
+  { key: "overig", naam: "Overig", kort: "Iets anders? Dat kan hier", uitleg: "Voor andere vragen of verzoeken.", emoji: "💬", extraLabel: "Onderwerp (optioneel)", extraHint: "Waar gaat het ongeveer over?" },
 ];
 
 // Diensten in het keuzemenu van Bestellen
@@ -140,16 +145,35 @@ const panelMenu = () =>
       )
   );
 
-const panelEmbed = (guild) =>
-  new EmbedBuilder()
+// banner onder het paneel (alleen als het bestand naast orders.js staat)
+const bannerBestand = () => {
+  const kandidaten = [
+    fileURLToPath(new URL(BANNER_BESTAND, import.meta.url)), // naast orders.js
+    join(process.cwd(), BANNER_BESTAND),                     // hoofdmap van de bot
+  ];
+  const pad = kandidaten.find((k) => existsSync(k));
+  if (!pad) {
+    console.warn("[orders] Banner niet gevonden. Gezocht op:\n  " + kandidaten.join("\n  "));
+    return null;
+  }
+  return new AttachmentBuilder(pad, { name: BANNER_BESTAND });
+};
+
+const panelEmbed = (metBanner) => {
+  const embed = new EmbedBuilder()
     .setColor(KLEUR)
-    .setAuthor({ name: "TS SERVICES", iconURL: guild.iconURL() ?? undefined })
-    .setTitle("Support & bestellingen")
+    .setTitle("• Ticket Panel")
     .setDescription(
-      `**Hoe kunnen we je helpen?**\n` +
-        `Kies hieronder een categorie. Daarna maken we een privéticket voor je aan.\n\n` +
-        CATEGORIES.map((c) => `> ${c.emoji} **${c.naam}**\n> ${c.kort}`).join("\n\n")
+      `> Welkom bij de ticketservice van **TS SERVICES**!\n` +
+        `>\n` +
+        `> Heb je een vraag, wil je een bestelling plaatsen of heb je hulp nodig? Open hieronder eenvoudig een ticket.\n\n` +
+        CATEGORIES.map((c) => `**${c.naam}**\n${c.uitleg}`).join("\n\n") +
+        `\n\n> Kies hieronder het juiste ticket en ons team helpt je zo snel mogelijk!`
     );
+  if (BANNER_URL) embed.setImage(BANNER_URL);
+  else if (metBanner) embed.setImage(`attachment://${BANNER_BESTAND}`);
+  return embed;
+};
 
 // ----- bestellen -----
 const bestelMenu = () =>
@@ -420,7 +444,12 @@ export default function setupOrders(client) {
       if (m.content.trim().toLowerCase() !== PANEL_COMMAND) return;
       if (!m.member?.permissions.has(P.ManageGuild)) return;
       await m.delete().catch(() => {});
-      await m.channel.send({ embeds: [panelEmbed(m.guild)], components: [panelMenu()] });
+      const banner = BANNER_URL ? null : bannerBestand();
+      await m.channel.send({
+        embeds: [panelEmbed(Boolean(banner))],
+        components: [panelMenu()],
+        files: banner ? [banner] : [],
+      });
     } catch (err) {
       console.error("[orders] Paneel plaatsen mislukt:", err);
     }

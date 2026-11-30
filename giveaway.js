@@ -46,11 +46,11 @@ const lopendEmbed = (g) =>
       .setDescription(
         `> Doe mee en maak kans op een prijs van **TS SERVICES**!\n` +
           `> \n` +
-          `> Klik op de knop hieronder om mee te doen.\n\n` +
-          `🎁 **Prijs**\n${g.prijs}\n\n` +
-          `⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>\n\n` +
-          `🏆 **Winnaars:** ${g.winnaars}\n` +
-          `👤 **Gehost door:** <@${g.host}>\n\n` +
+          `> Klik op de knop hieronder om mee te doen.\n\n` 
+          `> 🎁 **Prijs**\n${g.prijs}\n\n` 
+          `> ⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>\n\n` 
+          `> 🏆 **Winnaars:** ${g.winnaars}\n` 
+          `> 👤 **Gehost door:** <@${g.host}>\n\n` 
           `> Veel succes!`
       )
   );

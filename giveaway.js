@@ -1,75 +1,120 @@
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, PermissionFlagsBits } from "discord.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-// ====== INSTELLEN ======
-const KLEUR = 0x00bfff;          // kleur van de embeds
-const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif"; // banner onder de giveaway ("" = geen banner)
-const TITEL_EMOJI = "<:emoji_2:1573846052879212544>";   // emoji voor de titel
-const CMD_START = "!giveaway";   // !giveaway 24h 1 Gratis Small Custom Bot
-const CMD_EINDE = "!gend";       // !gend <berichtId>     (nu beëindigen)
-const CMD_REROLL = "!reroll";    // !reroll <berichtId>   (nieuwe winnaar kiezen)
-const MAX_WINNAARS = 20;
-const MIN_DUUR_MS = 60_000;              // minimaal 1 minuut
-const MAX_DUUR_MS = 30 * 86_400_000;     // maximaal 30 dagen
-const BEWAAR_DAGEN = 14;                 // afgelopen giveaways blijven zo lang bewaard (voor !reroll)
-// =======================
+/* ============================================================
+ *  INSTELLINGEN
+ * ============================================================ */
 
+const MINUUT = 60_000;
+const UUR = 60 * MINUUT;
+const DAG = 24 * UUR;
+
+const KLEUR = 0x00bfff;
+const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif"; // "" = geen banner
+const TITEL_EMOJI = "<:emoji_2:1573846052879212544>";
+
+const CMD = {
+  start: "!giveaway", // !giveaway 24h 1 Gratis Small Custom Bot
+  einde: "!gend", //     !gend <berichtId>    (nu beëindigen)
+  reroll: "!reroll", //  !reroll <berichtId>  (nieuwe winnaar kiezen)
+};
+
+const MAX_WINNAARS = 20;
+const MAX_PRIJS_TEKENS = 200;
+const MIN_DUUR_MS = MINUUT;
+const MAX_DUUR_MS = 30 * DAG;
+const BEWAAR_DAGEN = 14; // afgelopen giveaways blijven zo lang bewaard (voor !reroll)
 const CHECK_MS = 15_000;
+
+/* ============================================================
+ *  HULPFUNCTIES
+ * ============================================================ */
+
+const EENHEID = { m: MINUUT, u: UUR, h: UUR, d: DAG, w: 7 * DAG };
+
+const parseDuur = (tekst) => {
+  const match = /^(\d+)([muhdw])$/i.exec(tekst ?? "");
+  return match ? Number(match[1]) * EENHEID[match[2].toLowerCase()] : null;
+};
+
+const unix = (ms) => Math.floor(ms / 1000);
+const mentions = (ids) => ids.map((id) => `<@${id}>`).join(", ");
+const quote = (...regels) => regels.map((r) => `> ${r}`).join("\n");
+
+/* ============================================================
+ *  OPSLAG  (Upstash als die is ingesteld, anders een JSON-bestand)
+ * ============================================================ */
+
 const BESTAND = fileURLToPath(new URL("giveaways.json", import.meta.url));
-// optioneel: bewaren in Upstash (blijft bestaan bij herstart/deploy). Werkt met UPSTASH_URL + UPSTASH_TOKEN
-// (zoals bij jou op Render) of met UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN.
+
 const UP_URL_RAW = (process.env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_URL || "").trim().replace(/\/+$/, "");
 const UP_URL = UP_URL_RAW.startsWith("http") ? UP_URL_RAW : "";
 const UP_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.UPSTASH_TOKEN || "").trim();
 const UP_KEY = "ts_giveaways";
+const GEBRUIK_UPSTASH = Boolean(UP_URL && UP_TOKEN);
 
-const EENHEID = { m: 60_000, u: 3_600_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
-const parseDuur = (t) => {
-  const m = /^(\d+)([muhdw])$/i.exec(t || "");
-  return m ? Number(m[1]) * EENHEID[m[2].toLowerCase()] : null;
+const upstash = async (commando) => {
+  const res = await fetch(UP_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${UP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(commando),
+  });
+  return res.json();
 };
-const unix = (ms) => Math.floor(ms / 1000);
-const mentions = (ids) => ids.map((id) => `<@${id}>`).join(", ");
 
-// ----- opmaak -----
-const metBanner = (embed) => {
+async function laad() {
+  try {
+    if (GEBRUIK_UPSTASH) {
+      const res = await upstash(["GET", UP_KEY]);
+      return res?.result ? JSON.parse(res.result) : {};
+    }
+    return JSON.parse(await readFile(BESTAND, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+async function opslaan(data) {
+  const tekst = JSON.stringify(data);
+  if (GEBRUIK_UPSTASH) await upstash(["SET", UP_KEY, tekst]);
+  else await writeFile(BESTAND, tekst, "utf8");
+}
+
+/* ============================================================
+ *  OPMAAK
+ * ============================================================ */
+
+const basisEmbed = (titel) => {
+  const embed = new EmbedBuilder().setColor(KLEUR).setTitle(titel);
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
 };
 
 const lopendEmbed = (g) =>
-  metBanner(
-    new EmbedBuilder()
-      .setColor(KLEUR)
-      .setTitle(`${TITEL_EMOJI} Giveaway`)
-      .setDescription(
-        `> Doe mee en maak kans op een prijs van **TS SERVICES**!\n` +
-          `> \n` +
-          `> Klik op de knop hieronder om mee te doen.\n\n` +
-          `🎁 **Prijs**\n${g.prijs}\n\n` +
-          `⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>\n\n` +
-          `🏆 **Winnaars:** ${g.winnaars}\n` +
-          `👤 **Gehost door:** <@${g.host}>\n\n` +
-          `> Veel succes!`
-      )
+  basisEmbed(`${TITEL_EMOJI} Giveaway`).setDescription(
+    [
+      quote("Doe mee en maak kans op een prijs van **TS SERVICES**!", "", "Klik op de knop hieronder om mee te doen."),
+      "",
+      `🎁 **Prijs**\n${g.prijs}`,
+      `⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>`,
+      `🏆 **Winnaars:** ${g.winnaars}\n👤 **Gehost door:** <@${g.host}>`,
+      quote("Veel succes!"),
+    ].join("\n\n")
   );
 
-const eindEmbed = (g) =>
-  metBanner(
-    new EmbedBuilder()
-      .setColor(KLEUR)
-      .setTitle(`${TITEL_EMOJI} Giveaway beëindigd`)
-      .setDescription(
-        `> Deze giveaway is afgelopen. Bedankt voor het meedoen!\n\n` +
-          `🎁 **Prijs**\n${g.prijs}\n\n` +
-          `🏆 **${g.winnaarIds.length === 1 ? "Winnaar" : "Winnaars"}**\n${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}\n\n` +
-          `👥 **Deelnemers:** ${g.deelnemers.length}\n` +
-          `👤 **Gehost door:** <@${g.host}>`
-      )
+const eindEmbed = (g) => {
+  const aantal = g.winnaarIds.length;
+  return basisEmbed(`${TITEL_EMOJI} Giveaway beëindigd`).setDescription(
+    [
+      quote("Deze giveaway is afgelopen. Bedankt voor het meedoen!"),
+      `🎁 **Prijs**\n${g.prijs}`,
+      `🏆 **${aantal === 1 ? "Winnaar" : "Winnaars"}**\n${aantal ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}`,
+      `👥 **Deelnemers:** ${g.deelnemers.length}\n👤 **Gehost door:** <@${g.host}>`,
+    ].join("\n\n")
   );
+};
 
-// bericht met ping + mooie embed voor de winnaar(s)
 const winnaarBericht = (prijs, ids, nieuw = false) => ({
   content: `🎉 ${mentions(ids)}`,
   embeds: [
@@ -78,10 +123,15 @@ const winnaarBericht = (prijs, ids, nieuw = false) => ({
       .setTitle(nieuw ? "🎉 Nieuwe winnaar!" : "🎉 Gefeliciteerd!")
       .setDescription(
         `${mentions(ids)} ${ids.length === 1 ? "heeft" : "hebben"} **${prijs}** gewonnen!\n\n` +
-          `> Maak een ticket aan om je prijs te claimen.`
+          quote("Maak een ticket aan om je prijs te claimen.")
       ),
   ],
   allowedMentions: { users: ids, repliedUser: false },
+});
+
+const geenWinnaarBericht = (prijs) => ({
+  content: `Er waren geen geldige deelnemers, dus er is geen winnaar voor **${prijs}**.`,
+  allowedMentions: { parse: [], repliedUser: false },
 });
 
 const knoppen = (g, uit = false) =>
@@ -94,45 +144,36 @@ const knoppen = (g, uit = false) =>
       .setDisabled(uit)
   );
 
-// ----- opslag -----
-async function up(cmd) {
-  const r = await fetch(UP_URL, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${UP_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify(cmd),
-  });
-  return r.json();
-}
+const verlaatKnop = (berichtId) =>
+  new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`g_leave_${berichtId}`).setLabel("Niet meer meedoen").setStyle(ButtonStyle.Danger)
+  );
 
-async function laad() {
-  try {
-    if (UP_URL && UP_TOKEN) {
-      const r = await up(["GET", UP_KEY]);
-      return r?.result ? JSON.parse(r.result) : {};
-    }
-    return JSON.parse(await readFile(BESTAND, "utf8"));
-  } catch {
-    return {};
-  }
-}
+const GEBRUIK_TEKST =
+  "**Zo gebruik je het:**\n" +
+  quote(
+    `\`${CMD.start} <duur> <winnaars> <prijs>\``,
+    `Bijvoorbeeld: \`${CMD.start} 24h 1 Gratis Small Custom Bot\``,
+    "Duur: `30m`, `2h`, `1d` of `1w`"
+  );
 
-async function opslaan(data) {
-  const tekst = JSON.stringify(data);
-  if (UP_URL && UP_TOKEN) await up(["SET", UP_KEY, tekst]);
-  else await writeFile(BESTAND, tekst, "utf8");
-}
+/* ============================================================
+ *  GIVEAWAY SYSTEEM
+ * ============================================================ */
 
 export default function setupGiveaway(client) {
   let state = {}; // berichtId -> giveaway
   const bezig = new Set();
 
-  // schrijven gaat altijd één voor één, zodat opslaan niet door elkaar loopt
+  // Schrijven gebeurt altijd één voor één, zodat opslaan niet door elkaar loopt.
   let schrijven = Promise.resolve();
   const bewaar = () => {
     schrijven = schrijven.then(async () => {
       try {
-        const grens = Date.now() - BEWAAR_DAGEN * 86_400_000;
-        for (const [id, g] of Object.entries(state)) if (g.afgelopen && g.eindigt < grens) delete state[id];
+        const grens = Date.now() - BEWAAR_DAGEN * DAG;
+        for (const [id, g] of Object.entries(state)) {
+          if (g.afgelopen && g.eindigt < grens) delete state[id];
+        }
         await opslaan(state);
       } catch (err) {
         console.error("[giveaway] Opslaan mislukt:", err);
@@ -141,45 +182,49 @@ export default function setupGiveaway(client) {
     return schrijven;
   };
 
-  // kiest willekeurig winnaars uit de deelnemers die nog in de server zitten
-  async function kiesWinnaars(guild, deelnemers, aantal, uitsluiten) {
-    const pool = deelnemers.filter((id) => !uitsluiten.includes(id));
-    for (let k = pool.length - 1; k > 0; k--) {
-      const j = Math.floor(Math.random() * (k + 1));
-      [pool[k], pool[j]] = [pool[j], pool[k]];
-    }
-    const winnaars = [];
-    for (const id of pool) {
-      if (winnaars.length >= aantal) break;
-      const member = guild ? await guild.members.fetch(id).catch(() => null) : true;
-      if (member) winnaars.push(id);
-    }
-    return winnaars;
-  }
+  const haalGuild = (id) => client.guilds.fetch(id).catch(() => null);
 
   async function haalBericht(g, id) {
     const kanaal = await client.channels.fetch(g.channelId).catch(() => null);
     return kanaal ? kanaal.messages.fetch(id).catch(() => null) : null;
   }
 
+  // Kiest willekeurig winnaars uit deelnemers die nog in de server zitten.
+  async function kiesWinnaars(guild, deelnemers, aantal, uitsluiten = []) {
+    const pool = deelnemers.filter((id) => !uitsluiten.includes(id));
+
+    for (let k = pool.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [pool[k], pool[j]] = [pool[j], pool[k]];
+    }
+
+    const winnaars = [];
+    for (const id of pool) {
+      if (winnaars.length >= aantal) break;
+      const aanwezig = guild ? await guild.members.fetch(id).catch(() => null) : true;
+      if (aanwezig) winnaars.push(id);
+    }
+    return winnaars;
+  }
+
   async function eindig(id) {
     const g = state[id];
     if (!g || g.afgelopen || bezig.has(id)) return;
+
     bezig.add(id);
     try {
-      const guild = await client.guilds.fetch(g.guildId).catch(() => null);
-      const bericht = await haalBericht(g, id);
-      g.winnaarIds = await kiesWinnaars(guild, g.deelnemers, g.winnaars, []);
+      const [guild, bericht] = await Promise.all([haalGuild(g.guildId), haalBericht(g, id)]);
+
+      g.winnaarIds = await kiesWinnaars(guild, g.deelnemers, g.winnaars);
       g.afgelopen = true;
       g.eindigt = Math.min(g.eindigt, Date.now());
       bewaar();
 
       if (!bericht) return;
       await bericht.edit({ embeds: [eindEmbed(g)], components: [knoppen(g, true)] }).catch(() => {});
-      const melding = g.winnaarIds.length
-        ? winnaarBericht(g.prijs, g.winnaarIds)
-        : { content: `Er waren geen geldige deelnemers, dus er is geen winnaar voor **${g.prijs}**.`, allowedMentions: { parse: [], repliedUser: false } };
-      await bericht.reply(melding).catch(() => {});
+      await bericht
+        .reply(g.winnaarIds.length ? winnaarBericht(g.prijs, g.winnaarIds) : geenWinnaarBericht(g.prijs))
+        .catch(() => {});
     } catch (err) {
       console.error("[giveaway] Beëindigen mislukt:", err);
     } finally {
@@ -188,135 +233,144 @@ export default function setupGiveaway(client) {
   }
 
   const check = () => {
+    const nu = Date.now();
     for (const [id, g] of Object.entries(state)) {
-      if (!g.afgelopen && g.eindigt <= Date.now()) eindig(id);
+      if (!g.afgelopen && g.eindigt <= nu) eindig(id);
     }
   };
+
+  /* ---------- opstarten ---------- */
 
   client.once("clientReady", async () => {
     state = await laad();
     check();
     setInterval(check, CHECK_MS);
-    console.log(
-      `[giveaway] Actief (${Object.values(state).filter((g) => !g.afgelopen).length} lopend, opslag: ${UP_URL && UP_TOKEN ? "Upstash" : "bestand"})`
-    );
+
+    const lopend = Object.values(state).filter((g) => !g.afgelopen).length;
+    console.log(`[giveaway] Actief (${lopend} lopend, opslag: ${GEBRUIK_UPSTASH ? "Upstash" : "bestand"})`);
   });
 
-  // ===== commando's =====
+  /* ---------- commando's ---------- */
+
+  // !giveaway <duur> <winnaars> <prijs>
+  async function start({ m, args, antwoord }) {
+    const duur = parseDuur(args[0]);
+    const winnaars = parseInt(args[1], 10);
+    const prijs = args.slice(2).join(" ").trim();
+
+    if (!duur || !(winnaars >= 1) || !prijs) return antwoord(GEBRUIK_TEKST);
+    if (duur < MIN_DUUR_MS || duur > MAX_DUUR_MS) return antwoord("De duur moet tussen 1 minuut en 30 dagen liggen.");
+    if (winnaars > MAX_WINNAARS) return antwoord(`Je kunt maximaal ${MAX_WINNAARS} winnaars kiezen.`);
+    if (prijs.length > MAX_PRIJS_TEKENS) return antwoord(`De prijs mag maximaal ${MAX_PRIJS_TEKENS} tekens zijn.`);
+
+    const g = {
+      guildId: m.guild.id,
+      channelId: m.channel.id,
+      host: m.author.id,
+      prijs,
+      winnaars,
+      eindigt: Date.now() + duur,
+      deelnemers: [],
+      afgelopen: false,
+      winnaarIds: [],
+    };
+
+    const bericht = await m.channel.send({ embeds: [lopendEmbed(g)], components: [knoppen(g)] });
+    state[bericht.id] = g;
+    bewaar();
+    m.delete().catch(() => {});
+  }
+
+  // !gend <berichtId>
+  async function beeindig({ m, args, antwoord }) {
+    const g = state[args[0]];
+    if (!g || g.afgelopen) return antwoord("Geen lopende giveaway gevonden met dat bericht-ID.");
+
+    await eindig(args[0]);
+    m.delete().catch(() => {});
+  }
+
+  // !reroll <berichtId>
+  async function reroll({ m, args, antwoord }) {
+    const g = state[args[0]];
+    if (!g || !g.afgelopen) return antwoord("Geen beëindigde giveaway gevonden met dat bericht-ID.");
+
+    const guild = await haalGuild(g.guildId);
+    const nieuw = await kiesWinnaars(guild, g.deelnemers, 1, g.winnaarIds);
+    if (!nieuw.length) return antwoord("Er zijn geen andere deelnemers meer over.");
+
+    g.winnaarIds.push(...nieuw);
+    bewaar();
+    m.delete().catch(() => {});
+
+    const melding = winnaarBericht(g.prijs, nieuw, true);
+    const bericht = await haalBericht(g, args[0]);
+
+    if (!bericht) return m.channel.send(melding);
+    await bericht.edit({ embeds: [eindEmbed(g)] }).catch(() => {});
+    await bericht.reply(melding).catch(() => {});
+  }
+
+  const commandos = new Map([
+    [CMD.start, start],
+    [CMD.einde, beeindig],
+    [CMD.reroll, reroll],
+  ]);
+
   client.on("messageCreate", async (m) => {
     try {
       if (m.author.bot || !m.guild) return;
+
       const [cmd, ...args] = m.content.trim().split(/\s+/);
-      const c = cmd.toLowerCase();
-      if (![CMD_START, CMD_EINDE, CMD_REROLL].includes(c)) return;
+      const uitvoeren = commandos.get(cmd.toLowerCase());
+      if (!uitvoeren) return;
       if (!m.member?.permissions.has(PermissionFlagsBits.ManageGuild)) return;
 
       const antwoord = (content) => m.reply({ content, allowedMentions: { repliedUser: false } });
-
-      // !giveaway <duur> <winnaars> <prijs>
-      if (c === CMD_START) {
-        const duur = parseDuur(args[0]);
-        const winnaars = parseInt(args[1], 10);
-        const prijs = args.slice(2).join(" ").trim();
-        if (!duur || !(winnaars >= 1) || !prijs) {
-          return antwoord(
-            `**Zo gebruik je het:**\n> \`${CMD_START} <duur> <winnaars> <prijs>\`\n> Bijvoorbeeld: \`${CMD_START} 24h 1 Gratis Small Custom Bot\`\n> Duur: \`30m\`, \`2h\`, \`1d\` of \`1w\``
-          );
-        }
-        if (duur < MIN_DUUR_MS || duur > MAX_DUUR_MS) return antwoord("De duur moet tussen 1 minuut en 30 dagen liggen.");
-        if (winnaars > MAX_WINNAARS) return antwoord(`Je kunt maximaal ${MAX_WINNAARS} winnaars kiezen.`);
-        if (prijs.length > 200) return antwoord("De prijs mag maximaal 200 tekens zijn.");
-
-        const g = {
-          guildId: m.guild.id,
-          channelId: m.channel.id,
-          host: m.author.id,
-          prijs,
-          winnaars,
-          eindigt: Date.now() + duur,
-          deelnemers: [],
-          afgelopen: false,
-          winnaarIds: [],
-        };
-        const bericht = await m.channel.send({ embeds: [lopendEmbed(g)], components: [knoppen(g)] });
-        state[bericht.id] = g;
-        bewaar();
-        m.delete().catch(() => {});
-        return;
-      }
-
-      // !gend <berichtId>
-      if (c === CMD_EINDE) {
-        const g = state[args[0]];
-        if (!g || g.afgelopen) return antwoord("Geen lopende giveaway gevonden met dat bericht-ID.");
-        await eindig(args[0]);
-        m.delete().catch(() => {});
-        return;
-      }
-
-      // !reroll <berichtId>
-      if (c === CMD_REROLL) {
-        const g = state[args[0]];
-        if (!g || !g.afgelopen) return antwoord("Geen beëindigde giveaway gevonden met dat bericht-ID.");
-        const guild = await client.guilds.fetch(g.guildId).catch(() => null);
-        const nieuw = await kiesWinnaars(guild, g.deelnemers, 1, g.winnaarIds);
-        if (!nieuw.length) return antwoord("Er zijn geen andere deelnemers meer over.");
-        g.winnaarIds.push(...nieuw);
-        bewaar();
-        m.delete().catch(() => {});
-        const bericht = await haalBericht(g, args[0]);
-        const melding = winnaarBericht(g.prijs, nieuw, true);
-        if (bericht) {
-          await bericht.edit({ embeds: [eindEmbed(g)] }).catch(() => {});
-          await bericht.reply(melding).catch(() => {});
-        } else {
-          await m.channel.send(melding);
-        }
-      }
+      await uitvoeren({ m, args, antwoord });
     } catch (err) {
       console.error("[giveaway] Commando mislukt:", err);
     }
   });
 
-  // ===== knoppen =====
+  /* ---------- knoppen ---------- */
+
+  async function meedoen(i) {
+    const g = state[i.message.id];
+    if (!g || g.afgelopen) return i.reply({ content: "Deze giveaway is afgelopen.", ephemeral: true });
+
+    if (g.deelnemers.includes(i.user.id)) {
+      return i.reply({
+        content: "**Je doet al mee.**\n" + quote("Succes! Wil je toch niet meer meedoen? Klik hieronder."),
+        components: [verlaatKnop(i.message.id)],
+        ephemeral: true,
+      });
+    }
+
+    g.deelnemers.push(i.user.id);
+    bewaar();
+    await i.update({ components: [knoppen(g)] });
+    await i.followUp({ content: "**Je doet mee!**\n" + quote("Veel succes."), ephemeral: true });
+  }
+
+  async function nietMeerMeedoen(i) {
+    const id = i.customId.slice("g_leave_".length);
+    const g = state[id];
+    if (!g || g.afgelopen) return i.update({ content: "Deze giveaway is afgelopen.", components: [] });
+
+    g.deelnemers = g.deelnemers.filter((x) => x !== i.user.id);
+    bewaar();
+
+    const bericht = await haalBericht(g, id);
+    await bericht?.edit({ components: [knoppen(g)] }).catch(() => {});
+    return i.update({ content: "Je doet niet meer mee.", components: [] });
+  }
+
   client.on("interactionCreate", async (i) => {
     try {
       if (!i.isButton()) return;
-
-      // meedoen
-      if (i.customId === "g_join") {
-        const g = state[i.message.id];
-        if (!g || g.afgelopen) {
-          return i.reply({ content: "Deze giveaway is afgelopen.", ephemeral: true });
-        }
-        if (g.deelnemers.includes(i.user.id)) {
-          const rij = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`g_leave_${i.message.id}`).setLabel("Niet meer meedoen").setStyle(ButtonStyle.Danger)
-          );
-          return i.reply({
-            content: "**Je doet al mee.**\n> Succes! Wil je toch niet meer meedoen? Klik hieronder.",
-            components: [rij],
-            ephemeral: true,
-          });
-        }
-        g.deelnemers.push(i.user.id);
-        bewaar();
-        await i.update({ components: [knoppen(g)] });
-        await i.followUp({ content: "**Je doet mee!**\n> Veel succes.", ephemeral: true });
-        return;
-      }
-
-      // niet meer meedoen
-      if (i.customId.startsWith("g_leave_")) {
-        const id = i.customId.slice("g_leave_".length);
-        const g = state[id];
-        if (!g || g.afgelopen) return i.update({ content: "Deze giveaway is afgelopen.", components: [] });
-        g.deelnemers = g.deelnemers.filter((x) => x !== i.user.id);
-        bewaar();
-        const bericht = await haalBericht(g, id);
-        await bericht?.edit({ components: [knoppen(g)] }).catch(() => {});
-        return i.update({ content: "Je doet niet meer mee.", components: [] });
-      }
+      if (i.customId === "g_join") return await meedoen(i);
+      if (i.customId.startsWith("g_leave_")) return await nietMeerMeedoen(i);
     } catch (err) {
       console.error("[giveaway] Knop mislukt:", err);
     }

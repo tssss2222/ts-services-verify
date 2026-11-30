@@ -26,6 +26,9 @@ const MAX_DUUR_MS = 30 * DAG;
 const BEWAAR_DAGEN = 14; // afgelopen giveaways blijven zo lang bewaard (voor !reroll)
 const CHECK_MS = 15_000;
 
+const LOG_KANAAL_ID = "1577085368887676938"; // hier komt de log (joins, leaves, start, einde, reroll)
+const LOG_KLEUR = { start: KLEUR, join: 0x57f287, leave: 0xed4245, einde: 0xfee75c, reroll: 0xfee75c };
+
 /* ============================================================
  *  HULPFUNCTIES
  * ============================================================ */
@@ -91,7 +94,7 @@ const basisEmbed = () => {
   return embed;
 };
 
-const lopendEmbed = 
+const lopendEmbed = (g, guild) =>
   basisEmbed(guild).setDescription(
     [
       `# GIVEAWAY`,
@@ -175,6 +178,21 @@ export default function setupGiveaway(client) {
 
   const haalGuild = (id) => client.guilds.fetch(id).catch(() => null);
 
+  // ----- log -----
+  const link = (g, id) => `[${g.prijs}](https://discord.com/channels/${g.guildId}/${g.channelId}/${id})`;
+
+  const log = async (type, tekst) => {
+    try {
+      const kanaal = await client.channels.fetch(LOG_KANAAL_ID).catch(() => null);
+      await kanaal?.send({
+        embeds: [new EmbedBuilder().setColor(LOG_KLEUR[type]).setDescription(tekst).setTimestamp()],
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error("[giveaway] Log mislukt:", err);
+    }
+  };
+
   async function haalBericht(g, id) {
     const kanaal = await client.channels.fetch(g.channelId).catch(() => null);
     return kanaal ? kanaal.messages.fetch(id).catch(() => null) : null;
@@ -198,7 +216,7 @@ export default function setupGiveaway(client) {
     return winnaars;
   }
 
-  async function eindig(id) {
+  async function eindig(id, doorId = null) {
     const g = state[id];
     if (!g || g.afgelopen || bezig.has(id)) return;
 
@@ -210,6 +228,11 @@ export default function setupGiveaway(client) {
       g.afgelopen = true;
       g.eindigt = Math.min(g.eindigt, Date.now());
       bewaar();
+      log(
+        "einde",
+        `🏁 ${link(g, id)} ${doorId ? `beëindigd door <@${doorId}>` : "is afgelopen"}\n` +
+          `👥 ${g.deelnemers.length} deelnemers · 🏆 ${g.winnaarIds.length ? mentions(g.winnaarIds) : "geen winnaar"}`
+      );
 
       if (!bericht) return;
       await bericht.edit({ embeds: [eindEmbed(g, guild)], components: [knoppen(g, true)] }).catch(() => {});
@@ -269,6 +292,11 @@ export default function setupGiveaway(client) {
     const bericht = await m.channel.send({ embeds: [lopendEmbed(g, m.guild)], components: [knoppen(g)] });
     state[bericht.id] = g;
     bewaar();
+    log(
+      "start",
+      `🎁 ${link(g, bericht.id)} gestart door <@${m.author.id}> in <#${m.channel.id}>\n` +
+        `🏆 ${g.winnaars} ${g.winnaars === 1 ? "winnaar" : "winnaars"} · ⏰ eindigt <t:${unix(g.eindigt)}:R>`
+    );
     m.delete().catch(() => {});
   }
 
@@ -277,7 +305,7 @@ export default function setupGiveaway(client) {
     const g = state[args[0]];
     if (!g || g.afgelopen) return antwoord("Geen lopende giveaway gevonden met dat bericht-ID.");
 
-    await eindig(args[0]);
+    await eindig(args[0], m.author.id);
     m.delete().catch(() => {});
   }
 
@@ -292,6 +320,7 @@ export default function setupGiveaway(client) {
 
     g.winnaarIds.push(...nieuw);
     bewaar();
+    log("reroll", `🔄 ${link(g, args[0])} reroll door <@${m.author.id}>\n🏆 Nieuwe winnaar: ${mentions(nieuw)}`);
     m.delete().catch(() => {});
 
     const melding = winnaarBericht(g.prijs, nieuw, true);
@@ -340,6 +369,7 @@ export default function setupGiveaway(client) {
 
     g.deelnemers.push(i.user.id);
     bewaar();
+    log("join", `✅ <@${i.user.id}> doet mee aan ${link(g, i.message.id)} · 👥 ${g.deelnemers.length}`);
     await i.update({ components: [knoppen(g)] });
     await i.followUp({ content: "**Je doet mee!**\n" + quote("Veel succes."), ephemeral: true });
   }
@@ -351,6 +381,7 @@ export default function setupGiveaway(client) {
 
     g.deelnemers = g.deelnemers.filter((x) => x !== i.user.id);
     bewaar();
+    log("leave", `❌ <@${i.user.id}> doet niet meer mee aan ${link(g, id)} · 👥 ${g.deelnemers.length}`);
 
     const bericht = await haalBericht(g, id);
     await bericht?.edit({ components: [knoppen(g)] }).catch(() => {});

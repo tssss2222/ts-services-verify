@@ -111,15 +111,9 @@ const eindEmbed = (g) =>
   );
 
 const winnaarBericht = (prijs, ids, nieuw = false) => ({
-  content: `🎉 ${mentions(ids)}`,
-  embeds: [
-    new EmbedBuilder()
-      .setColor(KLEUR)
-      .setDescription(
-        `${nieuw ? "Nieuwe winnaar: " : ""}${mentions(ids)} ${ids.length === 1 ? "wint" : "winnen"} **${prijs}**!\n` +
-          `Maak een ticket aan om te claimen.`
-      ),
-  ],
+  content:
+    `🎉 ${nieuw ? "Nieuwe winnaar: " : ""}${mentions(ids)} ${ids.length === 1 ? "wint" : "winnen"} **${prijs}**!\n` +
+    `> Maak een ticket aan om te claimen.`,
   allowedMentions: { users: ids, repliedUser: false },
 });
 

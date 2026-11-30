@@ -1,5 +1,4 @@
 import {
-  SlashCommandBuilder,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -20,14 +19,22 @@ const REVIEWS_CHANNEL = "1574521795367665664";  // reviews
 const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij bestellingen en tickets
 const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in komen
 const BESTEL_COOLDOWN_MS = 2 * 60_000;          // wachttijd tussen twee bestellingen van dezelfde klant
+const PANEL_COMMAND = "!panel";                 // typ dit in een kanaal om het ticketpaneel neer te zetten
 
-// De kleur van ALLE embeds. Zet hier de hexcode van jouw kleur uit de foto (0x + 6 tekens).
-const KLEUR = 0x00bfff;
+const KLEUR = 0x00bfff; // alle embeds
 const GEEL = 0xfee75c;  // reviews
 const GROEN = 0x57f287; // geaccepteerd
 const ROOD = 0xed4245;  // afgewezen
 
-// Diensten in het keuzemenu van /bestel
+// Categorieën in het paneel
+const CATEGORIES = [
+  { key: "bestellen", naam: "Bestellen", kort: "Bestel een van onze diensten", emoji: "🛒" },
+  { key: "vragen", naam: "Vragen", kort: "Stel je vraag aan ons team", emoji: "❓", extraLabel: "Onderwerp (optioneel)", extraHint: "Bijvoorbeeld: prijzen, levertijd, werkwijze" },
+  { key: "partnerschap", naam: "Partnerschap", kort: "Samenwerken met TS SERVICES", emoji: "🤝", extraLabel: "Link naar je server of project", extraHint: "Bijvoorbeeld: een Discord-uitnodiging of website" },
+  { key: "overig", naam: "Overig", kort: "Iets anders? Dat kan hier", emoji: "💬", extraLabel: "Onderwerp (optioneel)", extraHint: "Waar gaat het ongeveer over?" },
+];
+
+// Diensten in het keuzemenu van Bestellen
 const SERVICES = [
   { naam: "Small Custom Bot", prijs: "vanaf €5", kort: "Eigen bot met eigen naam en profielfoto", emoji: "🤖" },
   { naam: "Large Custom Bot", prijs: "vanaf €15", kort: "Uitgebreid, meerdere systemen en automatiseringen", emoji: "🤖" },
@@ -61,6 +68,7 @@ const F_REF = "Bestelnummer";
 const F_DETAILS = "Details";
 const F_EXTRA = "Extra";
 const F_BEHANDELD = "Behandeld door";
+const F_VOORTGANG = "Voortgang";
 
 const cooldowns = new Map(); // userId -> tijdstip laatste bestelling
 
@@ -73,9 +81,6 @@ const maakRef = () => Date.now().toString(36).slice(-5).toUpperCase();
 const refUit = (embed) => veld(embed, F_REF)?.replace("#", "");
 const betaalTekst = (p) => `${p.tekst} ${p.naam}`;
 
-// geen thumbnail meer: op telefoon neemt die ruimte in en wordt de tekst smal gedrukt
-const metLogo = (embed) => embed;
-
 const ticketKnoppen = (behandeld) =>
   new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("t_claim").setLabel("Behandelen").setStyle(ButtonStyle.Success).setDisabled(behandeld),
@@ -83,6 +88,70 @@ const ticketKnoppen = (behandeld) =>
     new ButtonBuilder().setCustomId("t_transcript").setLabel("Transcript").setStyle(ButtonStyle.Secondary)
   );
 
+// ----- voortgang van een bestelling -----
+const STATUSSEN = [
+  { key: "ontvangen", naam: "Ontvangen", emoji: "📥", kort: "We hebben je bestelling ontvangen" },
+  { key: "behandeling", naam: "In behandeling", emoji: "🔍", kort: "We bekijken je wensen en plannen het in" },
+  { key: "bezig", naam: "Bezig", emoji: "🔨", kort: "We zijn er volop mee aan de slag" },
+  { key: "bijnaklaar", naam: "Bijna klaar", emoji: "⏳", kort: "Nog een laatste controle en afwerking" },
+  { key: "klaar", naam: "Klaar", emoji: "✅", kort: "Je bestelling is af" },
+];
+const voortgangTekst = (stap) => {
+  const s = STATUSSEN[stap];
+  const pct = Math.round(((stap + 1) / STATUSSEN.length) * 100);
+  return `${"▰".repeat(stap + 1)}${"▱".repeat(STATUSSEN.length - stap - 1)}  ${pct}%\n${s.emoji} ${s.naam}`;
+};
+// huidige stap teruggelezen uit de embed (null = geen bestelling, dus geen voortgang)
+const stapUit = (embed) => {
+  const w = veld(embed, F_VOORTGANG);
+  if (!w) return null;
+  return Math.max(0, (w.match(/▰/g) || []).length - 1);
+};
+const statusMenu = (stap) =>
+  new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("t_status")
+      .setPlaceholder("Voortgang bijwerken (staff)")
+      .addOptions(
+        STATUSSEN.map((s, idx) => ({
+          label: s.naam,
+          value: s.key,
+          description: s.kort.slice(0, 55),
+          emoji: s.emoji,
+          default: idx === stap,
+        }))
+      )
+  );
+const ticketRijen = (behandeld, stap) => [ticketKnoppen(behandeld), ...(stap === null ? [] : [statusMenu(stap)])];
+
+// ----- paneel -----
+const panelMenu = () =>
+  new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId("p_select")
+      .setPlaceholder("Kies een categorie")
+      .addOptions(
+        CATEGORIES.map((c) => ({
+          label: c.naam,
+          value: c.key,
+          description: c.kort.slice(0, 55),
+          emoji: c.emoji,
+        }))
+      )
+  );
+
+const panelEmbed = (guild) =>
+  new EmbedBuilder()
+    .setColor(KLEUR)
+    .setAuthor({ name: "TS SERVICES", iconURL: guild.iconURL() ?? undefined })
+    .setTitle("Support & bestellingen")
+    .setDescription(
+      `**Hoe kunnen we je helpen?**\n` +
+        `Kies hieronder een categorie. Daarna maken we een privéticket voor je aan.\n\n` +
+        CATEGORIES.map((c) => `> ${c.emoji} **${c.naam}**\n> ${c.kort}`).join("\n\n")
+    );
+
+// ----- bestellen -----
 const bestelMenu = () =>
   new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
@@ -139,26 +208,89 @@ async function maakTranscript(channel) {
 }
 
 export default function setupOrders(client) {
-  const commands = [
-    new SlashCommandBuilder()
-      .setName("bestel")
-      .setDescription("Plaats een bestelling bij TS SERVICES")
-      .setDMPermission(false),
-  ].map((c) => c.toJSON());
-
+  // oude slash-commands (/bestel en /review) opruimen, alles gaat nu via het paneel
   client.once("clientReady", async () => {
     try {
-      // create overschrijft de oude /bestel (met opties) door deze nieuwe versie met keuzemenu
-      for (const c of commands) await client.application.commands.create(c);
-      // oude /review (uit een eerdere versie) opruimen, reviews gaan via DM
       const bestaand = await client.application.commands.fetch();
-      const oud = bestaand.find((c) => c.name === "review" && c.description === "Laat een review achter");
-      if (oud) await oud.delete();
-      console.log("[orders] /bestel geregistreerd");
+      for (const c of bestaand.values()) {
+        if (c.name === "bestel" || (c.name === "review" && c.description === "Laat een review achter")) {
+          await c.delete().catch(() => {});
+        }
+      }
+      console.log("[orders] Ticketsysteem actief, gebruik " + PANEL_COMMAND + " om het paneel te plaatsen");
     } catch (err) {
-      console.error("[orders] Registreren mislukt:", err);
+      console.error("[orders] Opruimen oude commands mislukt:", err);
     }
   });
+
+  // heeft deze gebruiker al een open ticket?
+  const openTicket = (guild, userId) =>
+    guild.channels.cache.find((c) => c.parentId === TICKET_CATEGORY && c.topic?.split(":")[1] === userId);
+
+  const alOpen = (open) => ({
+    content: `**Je hebt al een open ticket.**\n> Ga naar ${open} om verder te gaan. Pas als dat ticket gesloten is kun je een nieuw ticket maken.`,
+    ephemeral: true,
+  });
+
+  // ===== Ticket aanmaken (gedeeld door bestellingen en andere categorieën) =====
+  async function maakTicket({ guild, user, basisRechten, dienst, details, extra, betaald, ref, bestelling }) {
+    const userId = user.id;
+    const rechten = basisRechten
+      .filter((o) => ![guild.id, userId, client.user.id, STAFF_ROLE_ID].includes(o.id))
+      .map((o) => ({ id: o.id, type: o.type, allow: o.allow, deny: o.deny }));
+    rechten.push(
+      { id: guild.id, deny: [P.ViewChannel] },
+      { id: userId, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
+      {
+        id: client.user.id,
+        allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks, P.ManageChannels],
+      }
+    );
+    if (STAFF_ROLE_ID) {
+      rechten.push({ id: STAFF_ROLE_ID, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles] });
+    }
+
+    const channel = await guild.channels.create({
+      name: `ticket-${user.username}`.slice(0, 90),
+      type: ChannelType.GuildText,
+      parent: TICKET_CATEGORY || undefined,
+      topic: `ticket:${userId}`,
+      permissionOverwrites: rechten,
+    });
+
+    const uitleg = bestelling
+      ? `> Een teamlid pakt je bestelling zo snel mogelijk op.\n` +
+        `> Daarna bespreken we samen je wensen en sturen we je een prijsopgave.`
+      : `> Een teamlid pakt je ticket zo snel mogelijk op.\n` +
+        `> Stuur gerust extra informatie of afbeeldingen hier in het ticket.`;
+
+    const ticketEmbed = new EmbedBuilder()
+      .setColor(KLEUR)
+      .setAuthor({ name: user.username, iconURL: user.displayAvatarURL() })
+      .setTitle(`🎫 Ticket · ${dienst}`)
+      .setDescription(`Welkom in je ticket, <@${userId}>.\n\n**Hoe gaat het nu verder?**\n${uitleg}`)
+      .addFields(
+        { name: F_KLANT, value: `<@${userId}>`, inline: true },
+        { name: F_DIENST, value: dienst, inline: true },
+        { name: F_BEHANDELD, value: "*Nog niemand*", inline: true },
+        ...(betaald ? [{ name: F_BETAALD, value: betaald, inline: true }] : []),
+        ...(ref ? [{ name: F_REF, value: `#${ref}`, inline: true }] : []),
+        ...(bestelling ? [{ name: F_VOORTGANG, value: voortgangTekst(0) }] : []),
+        { name: F_DETAILS, value: details || "-" },
+        ...(extra ? [{ name: F_EXTRA, value: extra }] : [])
+      )
+      .setTimestamp();
+
+    await channel.send({
+      content: STAFF_ROLE_ID
+        ? `<@&${STAFF_ROLE_ID}> er staat een nieuw ticket klaar om te behandelen.\n<@${userId}>`
+        : `<@${userId}>`,
+      embeds: [ticketEmbed],
+      components: ticketRijen(false, bestelling ? 0 : null),
+      allowedMentions: { users: [userId], roles: STAFF_ROLE_ID ? [STAFF_ROLE_ID] : [] },
+    });
+    return channel;
+  }
 
   // ===== Bestelling accepteren: ticket aanmaken =====
   async function accepteer(i, userId) {
@@ -174,65 +306,18 @@ export default function setupOrders(client) {
         return i.editReply({ embeds: [e], components: [] });
       }
 
-      // zelfde staff-rechten als #bestellingen, plus staff-rol, klant en bot
-      const rechten = i.channel.permissionOverwrites.cache
-        .filter((o) => ![i.guild.id, userId, client.user.id, STAFF_ROLE_ID].includes(o.id))
-        .map((o) => ({ id: o.id, type: o.type, allow: o.allow, deny: o.deny }));
-      rechten.push(
-        { id: i.guild.id, deny: [P.ViewChannel] },
-        { id: userId, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
-        {
-          id: client.user.id,
-          allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks, P.ManageChannels],
-        }
-      );
-      if (STAFF_ROLE_ID) {
-        rechten.push({ id: STAFF_ROLE_ID, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles] });
-      }
-
-      const channel = await i.guild.channels.create({
-        name: `ticket-${user.username}`.slice(0, 90),
-        type: ChannelType.GuildText,
-        parent: TICKET_CATEGORY || i.channel.parentId || undefined,
-        topic: `ticket:${userId}`,
-        permissionOverwrites: rechten,
-      });
-
       const dienst = veld(order, F_DIENST) || "-";
-      const betaald = veld(order, F_BETAALD);
       const ref = refUit(order);
-      const extra = veld(order, F_EXTRA);
-      const ticketEmbed = metLogo(
-        new EmbedBuilder()
-          .setColor(KLEUR)
-          .setAuthor({ name: user.username, iconURL: user.displayAvatarURL() })
-          .setTitle(`🎫 Ticket · ${dienst}`)
-          .setDescription(
-            `Welkom in je ticket, <@${userId}>.\n\n` +
-              `**Hoe gaat het nu verder?**\n` +
-              `> Een teamlid pakt je bestelling zo snel mogelijk op.\n` +
-              `> Daarna bespreken we samen je wensen en sturen we je een prijsopgave.\n\n` +
-              `*Heb je nog extra informatie, voorbeelden of afbeeldingen? Stuur die gerust hier in het ticket.*`
-          )
-          .addFields(
-            { name: F_KLANT, value: `<@${userId}>`, inline: true },
-            { name: F_DIENST, value: dienst, inline: true },
-            { name: F_BEHANDELD, value: "*Nog niemand*", inline: true },
-            ...(betaald ? [{ name: F_BETAALD, value: betaald, inline: true }] : []),
-            ...(ref ? [{ name: F_REF, value: `#${ref}`, inline: true }] : []),
-            { name: F_DETAILS, value: veld(order, F_DETAILS) || "-" },
-            ...(extra ? [{ name: F_EXTRA, value: extra }] : [])
-          )
-          .setTimestamp(),
-        i.guild
-      );
-      await channel.send({
-        content: STAFF_ROLE_ID
-          ? `<@&${STAFF_ROLE_ID}> er staat een nieuw ticket klaar om te behandelen.\n<@${userId}>`
-          : `<@${userId}>`,
-        embeds: [ticketEmbed],
-        components: [ticketKnoppen(false)],
-        allowedMentions: { users: [userId], roles: STAFF_ROLE_ID ? [STAFF_ROLE_ID] : [] },
+      const channel = await maakTicket({
+        guild: i.guild,
+        user,
+        basisRechten: [...i.channel.permissionOverwrites.cache.values()], // zelfde staff-rechten als #bestellingen
+        dienst,
+        details: veld(order, F_DETAILS),
+        extra: veld(order, F_EXTRA),
+        betaald: veld(order, F_BETAALD),
+        ref,
+        bestelling: true,
       });
 
       const bijgewerkt = EmbedBuilder.from(order)
@@ -240,19 +325,16 @@ export default function setupOrders(client) {
         .addFields({ name: "Geaccepteerd", value: `Door <@${i.user.id}>\nTicket: ${channel}` });
       await i.editReply({ embeds: [bijgewerkt], components: [] });
 
-      const dm = metLogo(
-        new EmbedBuilder()
-          .setColor(GROEN)
-          .setTitle("Bestelling geaccepteerd")
-          .setDescription(
-            `Goed nieuws, je bestelling voor **${dienst}** is geaccepteerd.\n\n` +
-              `> Er is een ticket voor je aangemaakt: ${channel}\n` +
-              `> Een teamlid neemt daar zo contact met je op.\n` +
-              (ref ? `> **Bestelnummer:** #${ref}\n` : "") +
-              `\n*Heb je alvast aanvullende wensen? Zet die gerust in je ticket.*`
-          ),
-        i.guild
-      );
+      const dm = new EmbedBuilder()
+        .setColor(GROEN)
+        .setTitle("Bestelling geaccepteerd")
+        .setDescription(
+          `Goed nieuws, je bestelling voor **${dienst}** is geaccepteerd.\n\n` +
+            `> Er is een ticket voor je aangemaakt: ${channel}\n` +
+            `> Een teamlid neemt daar zo contact met je op.\n` +
+            (ref ? `> **Bestelnummer:** #${ref}\n` : "") +
+            `\n*Heb je alvast aanvullende wensen? Zet die gerust in je ticket.*`
+        );
       await user.send({ embeds: [dm] }).catch(() => {}); // DM's staan soms uit
     } catch (err) {
       console.error("[orders] Ticket maken mislukt:", err);
@@ -280,20 +362,17 @@ export default function setupOrders(client) {
     }
 
     // let op: titel "Ticket gesloten" en veldnamen worden door stats.js gelezen
-    const logEmbed = metLogo(
-      new EmbedBuilder()
-        .setColor(KLEUR)
-        .setTitle("Ticket gesloten")
-        .setDescription(`Het ticket **#${channel.name}** is gesloten.\n*Het volledige transcript staat als bijlage bij dit bericht.*`)
-        .addFields(
-          { name: F_KLANT, value: eigenaarId ? `<@${eigenaarId}>` : "onbekend", inline: true },
-          { name: F_DIENST, value: veld(oud, F_DIENST) || "-", inline: true },
-          { name: F_BEHANDELD, value: veld(oud, F_BEHANDELD) || "-", inline: true },
-          { name: "Gesloten door", value: `<@${i.user.id}>`, inline: true }
-        )
-        .setTimestamp(),
-      channel.guild
-    );
+    const logEmbed = new EmbedBuilder()
+      .setColor(KLEUR)
+      .setTitle("Ticket gesloten")
+      .setDescription(`Het ticket **#${channel.name}** is gesloten.\n*Het volledige transcript staat als bijlage bij dit bericht.*`)
+      .addFields(
+        { name: F_KLANT, value: eigenaarId ? `<@${eigenaarId}>` : "onbekend", inline: true },
+        { name: F_DIENST, value: veld(oud, F_DIENST) || "-", inline: true },
+        { name: F_BEHANDELD, value: veld(oud, F_BEHANDELD) || "-", inline: true },
+        { name: "Gesloten door", value: `<@${i.user.id}>`, inline: true }
+      )
+      .setTimestamp();
 
     let logBericht = null;
     try {
@@ -310,18 +389,15 @@ export default function setupOrders(client) {
     if (eigenaarId) {
       const user = await client.users.fetch(eigenaarId).catch(() => null);
       if (user) {
-        const dm = metLogo(
-          new EmbedBuilder()
-            .setColor(KLEUR)
-            .setTitle("Bedankt voor je bestelling")
-            .setDescription(
-              `Je ticket bij **TS SERVICES** is gesloten.\n\n` +
-                `> Wat vond je van onze service?\n` +
-                `> Met een korte review help je ons en andere klanten enorm.\n\n` +
-                `*Klik hieronder op de knop om een review achter te laten. Je kunt hier ook een transcript van je ticket opvragen.*`
-            ),
-          channel.guild
-        );
+        const dm = new EmbedBuilder()
+          .setColor(KLEUR)
+          .setTitle("Bedankt voor je bericht")
+          .setDescription(
+            `Je ticket bij **TS SERVICES** is gesloten.\n\n` +
+              `> Wat vond je van onze service?\n` +
+              `> Met een korte review help je ons en andere klanten enorm.\n\n` +
+              `*Klik hieronder op de knop om een review achter te laten. Je kunt hier ook een transcript van je ticket opvragen.*`
+          );
         const knoppen = [
           new ButtonBuilder().setCustomId("r_review").setLabel("Review achterlaten").setEmoji("⭐").setStyle(ButtonStyle.Primary),
         ];
@@ -337,25 +413,42 @@ export default function setupOrders(client) {
     setTimeout(() => channel.delete().catch(() => {}), 5000);
   }
 
+  // ===== !panel: paneel neerzetten =====
+  client.on("messageCreate", async (m) => {
+    try {
+      if (m.author.bot || !m.guild) return;
+      if (m.content.trim().toLowerCase() !== PANEL_COMMAND) return;
+      if (!m.member?.permissions.has(P.ManageGuild)) return;
+      await m.delete().catch(() => {});
+      await m.channel.send({ embeds: [panelEmbed(m.guild)], components: [panelMenu()] });
+    } catch (err) {
+      console.error("[orders] Paneel plaatsen mislukt:", err);
+    }
+  });
+
   client.on("interactionCreate", async (i) => {
     try {
-      // ===== /bestel: toon keuzemenu =====
-      if (i.isChatInputCommand() && i.commandName === "bestel") {
-        if (!i.guild) return i.reply({ content: "Je kunt alleen bestellen in de server.", ephemeral: true });
+      // ===== Paneel: categorie gekozen =====
+      if (i.isStringSelectMenu() && i.customId === "p_select") {
+        const c = CATEGORIES.find((x) => x.key === i.values[0]);
+        // keuze in het paneel weer leeg maken, zodat het menu steeds opnieuw bruikbaar is
+        const reset = () => i.message.edit({ components: [panelMenu()] }).catch(() => {});
 
-        // maar één open ticket tegelijk
-        const open = i.guild.channels.cache.find(
-          (c) => c.parentId === TICKET_CATEGORY && c.topic?.split(":")[1] === i.user.id
-        );
-        if (open) {
-          return i.reply({
-            content: `**Je hebt al een open ticket.**\n> Ga naar ${open} om verder te gaan. Pas als dat ticket gesloten is kun je opnieuw bestellen.`,
-            ephemeral: true,
-          });
+        if (!c || !i.guild) {
+          await i.reply({ content: "Er ging iets mis, probeer het opnieuw.", ephemeral: true });
+          return reset();
         }
 
-        const embed = metLogo(
-          new EmbedBuilder()
+        // maar één open ticket tegelijk
+        const open = openTicket(i.guild, i.user.id);
+        if (open) {
+          await i.reply(alOpen(open));
+          return reset();
+        }
+
+        // Bestellen: eerst de dienst kiezen
+        if (c.key === "bestellen") {
+          const embed = new EmbedBuilder()
             .setColor(KLEUR)
             .setAuthor({ name: "TS SERVICES", iconURL: i.guild.iconURL() ?? undefined })
             .setTitle("Bestelling plaatsen")
@@ -364,30 +457,88 @@ export default function setupOrders(client) {
                 `> Na je keuze kies je je betaalmethode en vul je kort in wat je precies wilt.\n` +
                 `> Een teamlid beoordeelt je bestelling, daarna maken we een privéticket voor je aan.\n\n` +
                 `*Alle prijzen zijn "vanaf". Je krijgt vooraf een prijsopgave op basis van je wensen. Je hebt 15 minuten om je keuze te maken.*`
-            ),
-          i.guild
+            );
+          await i.reply({ embeds: [embed], components: [bestelMenu()], ephemeral: true });
+          return reset();
+        }
+
+        // Vragen, Partnerschap, Overig: formulier openen
+        const modal = new ModalBuilder().setCustomId(`p_modal_${c.key}`).setTitle(c.naam);
+        modal.addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId("details")
+              .setLabel("Waar kunnen we je mee helpen?")
+              .setPlaceholder("Beschrijf zo duidelijk mogelijk waar het over gaat")
+              .setStyle(TextInputStyle.Paragraph)
+              .setMinLength(10)
+              .setMaxLength(1000)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId("extra")
+              .setLabel(c.extraLabel.slice(0, 45))
+              .setPlaceholder(c.extraHint.slice(0, 100))
+              .setStyle(TextInputStyle.Short)
+              .setMaxLength(200)
+              .setRequired(c.key === "partnerschap")
+          )
         );
-        return i.reply({ embeds: [embed], components: [bestelMenu()], ephemeral: true });
+        await i.showModal(modal);
+        return reset();
       }
 
-      // ===== Dienst gekozen: betaalmethode kiezen =====
+      // ===== Formulier Vragen / Partnerschap / Overig: direct ticket maken =====
+      if (i.isModalSubmit() && i.customId.startsWith("p_modal_")) {
+        const c = CATEGORIES.find((x) => x.key === i.customId.slice("p_modal_".length));
+        if (!c || !i.guild) return i.reply({ content: "Er ging iets mis, probeer het opnieuw.", ephemeral: true });
+
+        const open = openTicket(i.guild, i.user.id);
+        if (open) return i.reply(alOpen(open));
+
+        await i.deferReply({ ephemeral: true });
+        const details = i.fields.getTextInputValue("details").trim();
+        const extra = i.fields.getTextInputValue("extra")?.trim();
+
+        const categorie = await i.guild.channels.fetch(TICKET_CATEGORY).catch(() => null);
+        const channel = await maakTicket({
+          guild: i.guild,
+          user: i.user,
+          basisRechten: categorie ? [...categorie.permissionOverwrites.cache.values()] : [],
+          dienst: c.naam,
+          details: quote(details),
+          extra: extra ? quote(extra) : null,
+          bestelling: false,
+        });
+
+        const bevestiging = new EmbedBuilder()
+          .setColor(KLEUR)
+          .setTitle("Ticket aangemaakt")
+          .setDescription(
+            `Bedankt, we hebben een ticket voor je gemaakt.\n\n` +
+              `> **Categorie:** ${c.naam}\n` +
+              `> **Ticket:** ${channel}\n\n` +
+              `*Een teamlid neemt daar zo contact met je op.*`
+          );
+        return i.editReply({ embeds: [bevestiging] });
+      }
+
+      // ===== Bestellen: dienst gekozen, betaalmethode kiezen =====
       if (i.isStringSelectMenu() && i.customId === "b_select") {
         const s = SERVICES[parseInt(i.values[0], 10)];
-        if (!s) return i.reply({ content: "Deze dienst bestaat niet meer, gebruik /bestel opnieuw.", ephemeral: true });
+        if (!s) return i.reply({ content: "Deze dienst bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
 
-        const embed = metLogo(
-          new EmbedBuilder()
-            .setColor(KLEUR)
-            .setAuthor({ name: "TS SERVICES", iconURL: i.guild?.iconURL() ?? undefined })
-            .setTitle("Kies je betaalmethode")
-            .setDescription(
-              `Je hebt gekozen voor **${s.naam}** (${s.prijs}).\n\n` +
-                `**Hoe wil je betalen?**\n` +
-                PAYMENTS.map((p) => `> ${betaalTekst(p)}`).join("\n") +
-                `\n\n*Na je keuze vul je kort in wat je precies wilt.*`
-            ),
-          i.guild
-        );
+        const embed = new EmbedBuilder()
+          .setColor(KLEUR)
+          .setAuthor({ name: "TS SERVICES", iconURL: i.guild?.iconURL() ?? undefined })
+          .setTitle("Kies je betaalmethode")
+          .setDescription(
+            `Je hebt gekozen voor **${s.naam}** (${s.prijs}).\n\n` +
+              `**Hoe wil je betalen?**\n` +
+              PAYMENTS.map((p) => `> ${betaalTekst(p)}`).join("\n") +
+              `\n\n*Na je keuze vul je kort in wat je precies wilt.*`
+          );
         return i.update({ embeds: [embed], components: [betaalMenu(i.values[0])] });
       }
 
@@ -396,7 +547,7 @@ export default function setupOrders(client) {
         const idx = i.customId.split("_")[2];
         const s = SERVICES[parseInt(idx, 10)];
         const p = PAYMENTS.find((x) => x.key === i.values[0]);
-        if (!s || !p) return i.reply({ content: "Er ging iets mis, gebruik /bestel opnieuw.", ephemeral: true });
+        if (!s || !p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
 
         const modal = new ModalBuilder().setCustomId(`b_modal_${idx}_${p.key}`).setTitle("Bestelling plaatsen");
         modal.addComponents(
@@ -428,7 +579,7 @@ export default function setupOrders(client) {
         const delen = i.customId.split("_");
         const s = SERVICES[parseInt(delen[2], 10)];
         const p = PAYMENTS.find((x) => x.key === delen[3]);
-        if (!s || !p) return i.reply({ content: "Deze dienst bestaat niet meer, gebruik /bestel opnieuw.", ephemeral: true });
+        if (!s || !p) return i.reply({ content: "Deze dienst bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
 
         const wacht = BESTEL_COOLDOWN_MS - (Date.now() - (cooldowns.get(i.user.id) || 0));
         if (wacht > 0) {
@@ -442,27 +593,24 @@ export default function setupOrders(client) {
         const extra = i.fields.getTextInputValue("extra")?.trim();
         const ref = maakRef();
 
-        const embed = metLogo(
-          new EmbedBuilder()
-            .setColor(KLEUR)
-            .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
-            .setTitle("🛒 Nieuwe bestelling")
-            .setDescription(
-              `**${s.naam}** is besteld door <@${i.user.id}>.\n` +
-                `*Accepteer om automatisch een ticket aan te maken, of wijs af met een reden.*`
-            )
-            .addFields(
-              { name: F_KLANT, value: `<@${i.user.id}>`, inline: true },
-              { name: F_DIENST, value: s.naam, inline: true },
-              { name: F_PRIJS, value: s.prijs, inline: true },
-              { name: F_BETAALD, value: betaalTekst(p), inline: true },
-              { name: F_REF, value: `#${ref}`, inline: true },
-              { name: F_DETAILS, value: quote(details) },
-              ...(extra ? [{ name: F_EXTRA, value: quote(extra) }] : [])
-            )
-            .setTimestamp(),
-          i.guild
-        );
+        const embed = new EmbedBuilder()
+          .setColor(KLEUR)
+          .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
+          .setTitle("🛒 Nieuwe bestelling")
+          .setDescription(
+            `**${s.naam}** is besteld door <@${i.user.id}>.\n` +
+              `*Accepteer om automatisch een ticket aan te maken, of wijs af met een reden.*`
+          )
+          .addFields(
+            { name: F_KLANT, value: `<@${i.user.id}>`, inline: true },
+            { name: F_DIENST, value: s.naam, inline: true },
+            { name: F_PRIJS, value: s.prijs, inline: true },
+            { name: F_BETAALD, value: betaalTekst(p), inline: true },
+            { name: F_REF, value: `#${ref}`, inline: true },
+            { name: F_DETAILS, value: quote(details) },
+            ...(extra ? [{ name: F_EXTRA, value: quote(extra) }] : [])
+          )
+          .setTimestamp();
         const rij = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId(`o_accept_${i.user.id}`).setLabel("Accepteren").setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId(`o_decline_${i.user.id}`).setLabel("Afwijzen").setStyle(ButtonStyle.Danger)
@@ -476,23 +624,65 @@ export default function setupOrders(client) {
         });
         cooldowns.set(i.user.id, Date.now());
 
-        const bevestiging = metLogo(
-          new EmbedBuilder()
-            .setColor(KLEUR)
-            .setTitle("Bestelling doorgegeven")
-            .setDescription(
-              `Bedankt, we hebben je bestelling ontvangen.\n\n` +
-                `> **Dienst:** ${s.naam}\n` +
-                `> **Indicatie:** ${s.prijs}\n` +
-                `> **Betaalmethode:** ${betaalTekst(p)}\n` +
-                `> **Bestelnummer:** #${ref}\n\n` +
-                `*Zodra een teamlid je bestelling accepteert, maken we een ticket voor je aan en krijg je een bericht (DM) van ons. Zorg dat je privéberichten van serverleden aan hebt staan.*`
-            ),
-          i.guild
-        );
+        const bevestiging = new EmbedBuilder()
+          .setColor(KLEUR)
+          .setTitle("Bestelling doorgegeven")
+          .setDescription(
+            `Bedankt, we hebben je bestelling ontvangen.\n\n` +
+              `> **Dienst:** ${s.naam}\n` +
+              `> **Indicatie:** ${s.prijs}\n` +
+              `> **Betaalmethode:** ${betaalTekst(p)}\n` +
+              `> **Bestelnummer:** #${ref}\n\n` +
+              `*Zodra een teamlid je bestelling accepteert, maken we een ticket voor je aan en krijg je een bericht (DM) van ons. Zorg dat je privéberichten van serverleden aan hebt staan.*`
+          );
         // het keuzemenu vervangen door de bevestiging
         if (i.isFromMessage()) return i.update({ embeds: [bevestiging], components: [] });
         return i.reply({ embeds: [bevestiging], ephemeral: true });
+      }
+
+      // ===== Staff werkt de voortgang van een bestelling bij =====
+      if (i.isStringSelectMenu() && i.customId === "t_status") {
+        if (!isStaff(i)) return i.reply({ content: "Alleen staff kan dit doen.", ephemeral: true });
+        const stap = STATUSSEN.findIndex((x) => x.key === i.values[0]);
+        if (stap < 0) return i.reply({ content: "Onbekende status.", ephemeral: true });
+
+        const oud = i.message.embeds[0];
+        const velden = oud.fields.map((f) => ({
+          name: f.name,
+          value: f.name === F_VOORTGANG ? voortgangTekst(stap) : f.value,
+          inline: f.inline,
+        }));
+        const embed = EmbedBuilder.from(oud).setFields(velden);
+        const behandeld = Boolean(i.message.components[0]?.components?.[0]?.disabled);
+        await i.update({ embeds: [embed], components: ticketRijen(behandeld, stap) });
+
+        const st = STATUSSEN[stap];
+        await i.channel.send({
+          content: `${st.emoji} Status bijgewerkt naar **${st.naam}** door <@${i.user.id}>.`,
+          allowedMentions: geenPings,
+        });
+
+        // klant krijgt dezelfde voortgang in de DM
+        const eigenaarId = i.channel.topic?.match(/^ticket:(\d+)/)?.[1];
+        const user = eigenaarId ? await client.users.fetch(eigenaarId).catch(() => null) : null;
+        if (user) {
+          const dienst = veld(oud, F_DIENST) || "je bestelling";
+          const ref = refUit(oud);
+          const dm = new EmbedBuilder()
+            .setColor(KLEUR)
+            .setTitle("Voortgang van je bestelling")
+            .setDescription(
+              `Er is een update voor je bestelling **${dienst}**.\n\n` +
+                `${voortgangTekst(stap)}\n> ${st.kort}\n\n` +
+                `> **Ticket:** ${i.channel}\n` +
+                (ref ? `> **Bestelnummer:** #${ref}\n` : "") +
+                (stap === STATUSSEN.length - 1
+                  ? `\n*Je bestelling is klaar. Heb je nog vragen? Stuur ze gerust in je ticket.*`
+                  : `\n*We houden je op de hoogte.*`)
+            );
+          await user.send({ embeds: [dm] }).catch(() => {}); // DM's staan soms uit
+        }
+        return;
       }
 
       // ===== Knoppen =====
@@ -532,7 +722,7 @@ export default function setupOrders(client) {
               inline: f.inline,
             }));
             const embed = EmbedBuilder.from(oud).setFields(velden);
-            await i.update({ embeds: [embed], components: [ticketKnoppen(true)] });
+            await i.update({ embeds: [embed], components: ticketRijen(true, stapUit(oud)) });
             return i.channel.send({
               content: `<@${i.user.id}> behandelt dit ticket.`,
               allowedMentions: geenPings,
@@ -603,18 +793,15 @@ export default function setupOrders(client) {
         await i.update({ embeds: [embed], components: [] });
 
         const user = await client.users.fetch(userId).catch(() => null);
-        const dm = metLogo(
-          new EmbedBuilder()
-            .setColor(ROOD)
-            .setTitle("Bestelling afgewezen")
-            .setDescription(
-              `Helaas hebben we je bestelling voor **${dienst}** moeten afwijzen.\n\n` +
-                (ref ? `> **Bestelnummer:** #${ref}\n\n` : "") +
-                `**Reden**\n${quote(reden)}\n\n` +
-                `*Heb je vragen of wil je de bestelling aanpassen? Maak dan een ticket aan in de server, dan helpen we je verder.*`
-            ),
-          i.guild
-        );
+        const dm = new EmbedBuilder()
+          .setColor(ROOD)
+          .setTitle("Bestelling afgewezen")
+          .setDescription(
+            `Helaas hebben we je bestelling voor **${dienst}** moeten afwijzen.\n\n` +
+              (ref ? `> **Bestelnummer:** #${ref}\n\n` : "") +
+              `**Reden**\n${quote(reden)}\n\n` +
+              `*Heb je vragen of wil je de bestelling aanpassen? Maak dan een ticket aan in de server, dan helpen we je verder.*`
+          );
         await user?.send({ embeds: [dm] }).catch(() => {});
         return;
       }
@@ -628,15 +815,12 @@ export default function setupOrders(client) {
         }
         const ch = await client.channels.fetch(REVIEWS_CHANNEL);
         // let op: titel "Nieuwe review" en "n/5" worden door stats.js gelezen
-        const embed = metLogo(
-          new EmbedBuilder()
-            .setColor(GEEL)
-            .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
-            .setTitle("Nieuwe review")
-            .setDescription(`**${"★".repeat(sterren)}${"☆".repeat(5 - sterren)}**  ${sterren}/5\n\n${quote(tekst)}`)
-            .setTimestamp(),
-          ch.guild
-        );
+        const embed = new EmbedBuilder()
+          .setColor(GEEL)
+          .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
+          .setTitle("Nieuwe review")
+          .setDescription(`**${"★".repeat(sterren)}${"☆".repeat(5 - sterren)}**  ${sterren}/5\n\n${quote(tekst)}`)
+          .setTimestamp();
         await ch.send({ embeds: [embed], allowedMentions: geenPings });
 
         // review-knop weghalen zodat je maar één keer kunt reviewen

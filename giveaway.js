@@ -40,20 +40,39 @@ const metBanner = (embed) => {
 
 const lopendEmbed = (g) =>
   metBanner(
-    new EmbedBuilder()
-      .setColor(KLEUR)
-      .setTitle(`${TITEL_EMOJI} Giveaway`)
-      .setDescription(
-        `> Doe mee en maak kans op een prijs van **TS SERVICES**!\n` +
-          `> \n` +
-          `> Klik op de knop hieronder om mee te doen.\n\n` 
-          `> 🎁 **Prijs**\n${g.prijs}\n\n` 
-          `> ⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>\n\n` 
-          `> 🏆 **Winnaars:** ${g.winnaars}\n` 
-          `> 👤 **Gehost door:** <@${g.host}>\n\n` 
-          `> Veel succes!`
-      )
-  );
+new EmbedBuilder()
+  .setColor(KLEUR)
+  .setTitle(`${TITEL_EMOJI} GIVEAWAY`)
+  .setDescription(
+    `Doe mee aan de giveaway van **TS SERVICES** en maak kans op een mooie prijs!\n\n` +
+    `Klik hieronder op **Meedoen** om deel te nemen.`
+  )
+  .addFields(
+    {
+      name: "🎁 Prijs",
+      value: `\`${g.prijs}\``,
+      inline: true
+    },
+    {
+      name: "🏆 Winnaars",
+      value: `\`${g.winnaars}\``,
+      inline: true
+    },
+    {
+      name: "⏰ Eindigt",
+      value: `<t:${unix(g.eindigt)}:R>\n<t:${unix(g.eindigt)}:f>`,
+      inline: false
+    },
+    {
+      name: "👤 Gehost door",
+      value: `<@${g.host}>`,
+      inline: false
+    }
+  )
+  .setFooter({
+    text: "TS SERVICES • Veel succes iedereen!"
+  })
+  .setTimestamp();
 
 const eindEmbed = (g) =>
   metBanner(

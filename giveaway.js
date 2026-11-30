@@ -93,6 +93,7 @@ const basisEmbed = () => {
 const lopendEmbed = (g) =>
   basisEmbed().setDescription(
     [
+      `> Klik op de knop hieronder om mee te doen!`,
       `🎁 **${g.prijs}**`,
       `⏰ Eindigt <t:${unix(g.eindigt)}:R>`,
       `🏆 ${g.winnaars} ${g.winnaars === 1 ? "winnaar" : "winnaars"} · 👤 <@${g.host}>`,
@@ -102,6 +103,7 @@ const lopendEmbed = (g) =>
 const eindEmbed = (g) =>
   basisEmbed().setDescription(
     [
+      `> Deze giveaway is afgelopen. Bedankt voor het meedoen!`,
       `🎁 **${g.prijs}**`,
       `🏆 ${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}`,
       `👥 ${g.deelnemers.length} deelnemers · 👤 <@${g.host}>`,

@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 // ====== INSTELLEN ======
 const KLEUR = 0x00bfff;          // kleur van de embeds
+const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif"; // banner onder de giveaway ("" = geen banner)
+const TITEL_EMOJI = "<:emoji_2:1573846052879212544>";   // emoji voor de titel
 const CMD_START = "!giveaway";   // !giveaway 24h 1 Gratis Small Custom Bot
 const CMD_EINDE = "!gend";       // !gend <berichtId>     (nu beëindigen)
 const CMD_REROLL = "!reroll";    // !reroll <berichtId>   (nieuwe winnaar kiezen)
@@ -31,28 +33,56 @@ const unix = (ms) => Math.floor(ms / 1000);
 const mentions = (ids) => ids.map((id) => `<@${id}>`).join(", ");
 
 // ----- opmaak -----
+const metBanner = (embed) => {
+  if (BANNER_URL) embed.setImage(BANNER_URL);
+  return embed;
+};
+
 const lopendEmbed = (g) =>
-  new EmbedBuilder()
-    .setColor(KLEUR)
-    .setTitle("🎉 Giveaway")
-    .setDescription(
-      `**${g.prijs}**\n\n` +
-        `> Klik op de knop hieronder om mee te doen.\n\n` +
-        `**Eindigt:** <t:${unix(g.eindigt)}:R> (<t:${unix(g.eindigt)}:f>)\n` +
-        `**Winnaars:** ${g.winnaars}\n` +
-        `**Gehost door:** <@${g.host}>`
-    );
+  metBanner(
+    new EmbedBuilder()
+      .setColor(KLEUR)
+      .setTitle(`${TITEL_EMOJI} Giveaway`)
+      .setDescription(
+        `> Doe mee en maak kans op een prijs van **TS SERVICES**!\n` +
+          `> \n` +
+          `> Klik op de knop hieronder om mee te doen.\n\n` +
+          `🎁 **Prijs**\n${g.prijs}\n\n` +
+          `⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>\n\n` +
+          `🏆 **Winnaars:** ${g.winnaars}\n` +
+          `👤 **Gehost door:** <@${g.host}>\n\n` +
+          `> Veel succes!`
+      )
+  );
 
 const eindEmbed = (g) =>
-  new EmbedBuilder()
-    .setColor(KLEUR)
-    .setTitle("🎉 Giveaway beëindigd")
-    .setDescription(
-      `**${g.prijs}**\n\n` +
-        `**${g.winnaarIds.length === 1 ? "Winnaar" : "Winnaars"}:** ${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}\n` +
-        `**Deelnemers:** ${g.deelnemers.length}\n` +
-        `**Gehost door:** <@${g.host}>`
-    );
+  metBanner(
+    new EmbedBuilder()
+      .setColor(KLEUR)
+      .setTitle(`${TITEL_EMOJI} Giveaway beëindigd`)
+      .setDescription(
+        `> Deze giveaway is afgelopen. Bedankt voor het meedoen!\n\n` +
+          `🎁 **Prijs**\n${g.prijs}\n\n` +
+          `🏆 **${g.winnaarIds.length === 1 ? "Winnaar" : "Winnaars"}**\n${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}\n\n` +
+          `👥 **Deelnemers:** ${g.deelnemers.length}\n` +
+          `👤 **Gehost door:** <@${g.host}>`
+      )
+  );
+
+// bericht met ping + mooie embed voor de winnaar(s)
+const winnaarBericht = (prijs, ids, nieuw = false) => ({
+  content: `🎉 ${mentions(ids)}`,
+  embeds: [
+    new EmbedBuilder()
+      .setColor(KLEUR)
+      .setTitle(nieuw ? "🎉 Nieuwe winnaar!" : "🎉 Gefeliciteerd!")
+      .setDescription(
+        `${mentions(ids)} ${ids.length === 1 ? "heeft" : "hebben"} **${prijs}** gewonnen!\n\n` +
+          `> Maak een ticket aan om je prijs te claimen.`
+      ),
+  ],
+  allowedMentions: { users: ids, repliedUser: false },
+});
 
 const knoppen = (g, uit = false) =>
   new ActionRowBuilder().addComponents(
@@ -146,12 +176,10 @@ export default function setupGiveaway(client) {
 
       if (!bericht) return;
       await bericht.edit({ embeds: [eindEmbed(g)], components: [knoppen(g, true)] }).catch(() => {});
-      const tekst = g.winnaarIds.length
-        ? `🎉 Gefeliciteerd ${mentions(g.winnaarIds)}! Je hebt **${g.prijs}** gewonnen.\n> Maak een ticket aan om je prijs te claimen.`
-        : `Er waren geen geldige deelnemers, dus er is geen winnaar voor **${g.prijs}**.`;
-      await bericht
-        .reply({ content: tekst, allowedMentions: { users: g.winnaarIds, repliedUser: false } })
-        .catch(() => {});
+      const melding = g.winnaarIds.length
+        ? winnaarBericht(g.prijs, g.winnaarIds)
+        : { content: `Er waren geen geldige deelnemers, dus er is geen winnaar voor **${g.prijs}**.`, allowedMentions: { parse: [], repliedUser: false } };
+      await bericht.reply(melding).catch(() => {});
     } catch (err) {
       console.error("[giveaway] Beëindigen mislukt:", err);
     } finally {
@@ -237,11 +265,12 @@ export default function setupGiveaway(client) {
         bewaar();
         m.delete().catch(() => {});
         const bericht = await haalBericht(g, args[0]);
-        const tekst = `🎉 Nieuwe winnaar: ${mentions(nieuw)}! Je hebt **${g.prijs}** gewonnen.\n> Maak een ticket aan om je prijs te claimen.`;
+        const melding = winnaarBericht(g.prijs, nieuw, true);
         if (bericht) {
-          await bericht.reply({ content: tekst, allowedMentions: { users: nieuw, repliedUser: false } }).catch(() => {});
+          await bericht.edit({ embeds: [eindEmbed(g)] }).catch(() => {});
+          await bericht.reply(melding).catch(() => {});
         } else {
-          await m.channel.send({ content: tekst, allowedMentions: { users: nieuw } });
+          await m.channel.send(melding);
         }
       }
     } catch (err) {

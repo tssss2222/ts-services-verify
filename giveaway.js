@@ -84,18 +84,19 @@ async function opslaan(data) {
  *  OPMAAK
  * ============================================================ */
 
-// Titel = server-logo + tekst (een embed-titel zelf kan geen plaatje bevatten)
-const basisEmbed = (guild, titel) => {
+// Bovenaan: server-logo + servernaam. De grote titel staat als "# kop" in de beschrijving.
+const basisEmbed = (guild) => {
   const embed = new EmbedBuilder()
     .setColor(KLEUR)
-    .setAuthor({ name: titel, iconURL: guild?.iconURL({ size: 128 }) ?? undefined });
+    .setAuthor({ name: guild?.name ?? "TS SERVICES", iconURL: guild?.iconURL({ size: 128 }) ?? undefined });
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
 };
 
 const lopendEmbed = (g, guild) =>
-  basisEmbed(guild, "Giveaway").setDescription(
+  basisEmbed(guild).setDescription(
     [
+      `# GIVEAWAY`,
       `> Klik op de knop hieronder om mee te doen!`,
       `🎁 **${g.prijs}**`,
       `⏰ Eindigt <t:${unix(g.eindigt)}:R>`,
@@ -104,8 +105,9 @@ const lopendEmbed = (g, guild) =>
   );
 
 const eindEmbed = (g, guild) =>
-  basisEmbed(guild, "Giveaway beëindigd").setDescription(
+  basisEmbed(guild).setDescription(
     [
+      `# GIVEAWAY BEËINDIGD`,
       `> Deze giveaway is afgelopen. Bedankt voor het meedoen!`,
       `🎁 **${g.prijs}**`,
       `🏆 ${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}`,

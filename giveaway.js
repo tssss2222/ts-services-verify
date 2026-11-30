@@ -12,7 +12,6 @@ const DAG = 24 * UUR;
 
 const KLEUR = 0x00bfff;
 const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif"; // "" = geen banner
-const TITEL_EMOJI = "<:emoji_2:1573846052879212544>";
 
 const CMD = {
   start: "!giveaway", // !giveaway 24h 1 Gratis Small Custom Bot
@@ -85,45 +84,38 @@ async function opslaan(data) {
  *  OPMAAK
  * ============================================================ */
 
-const basisEmbed = (titel) => {
-  const embed = new EmbedBuilder().setColor(KLEUR).setTitle(titel);
+const basisEmbed = () => {
+  const embed = new EmbedBuilder().setColor(KLEUR);
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
 };
 
 const lopendEmbed = (g) =>
-  basisEmbed(`${TITEL_EMOJI} Giveaway`).setDescription(
+  basisEmbed().setDescription(
     [
-      quote("Doe mee en maak kans op een prijs van **TS SERVICES**!", "", "Klik op de knop hieronder om mee te doen."),
-      "",
-      `🎁 **Prijs**\n${g.prijs}`,
-      `⏰ **Eindigt**\n<t:${unix(g.eindigt)}:R> · <t:${unix(g.eindigt)}:f>`,
-      `🏆 **Winnaars:** ${g.winnaars}\n👤 **Gehost door:** <@${g.host}>`,
-      quote("Veel succes!"),
-    ].join("\n\n")
+      `🎁 **${g.prijs}**`,
+      `⏰ Eindigt <t:${unix(g.eindigt)}:R>`,
+      `🏆 ${g.winnaars} ${g.winnaars === 1 ? "winnaar" : "winnaars"} · 👤 <@${g.host}>`,
+    ].join("\n")
   );
 
-const eindEmbed = (g) => {
-  const aantal = g.winnaarIds.length;
-  return basisEmbed(`${TITEL_EMOJI} Giveaway beëindigd`).setDescription(
+const eindEmbed = (g) =>
+  basisEmbed().setDescription(
     [
-      quote("Deze giveaway is afgelopen. Bedankt voor het meedoen!"),
-      `🎁 **Prijs**\n${g.prijs}`,
-      `🏆 **${aantal === 1 ? "Winnaar" : "Winnaars"}**\n${aantal ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}`,
-      `👥 **Deelnemers:** ${g.deelnemers.length}\n👤 **Gehost door:** <@${g.host}>`,
-    ].join("\n\n")
+      `🎁 **${g.prijs}**`,
+      `🏆 ${g.winnaarIds.length ? mentions(g.winnaarIds) : "Geen geldige deelnemers"}`,
+      `👥 ${g.deelnemers.length} deelnemers · 👤 <@${g.host}>`,
+    ].join("\n")
   );
-};
 
 const winnaarBericht = (prijs, ids, nieuw = false) => ({
   content: `🎉 ${mentions(ids)}`,
   embeds: [
     new EmbedBuilder()
       .setColor(KLEUR)
-      .setTitle(nieuw ? "🎉 Nieuwe winnaar!" : "🎉 Gefeliciteerd!")
       .setDescription(
-        `${mentions(ids)} ${ids.length === 1 ? "heeft" : "hebben"} **${prijs}** gewonnen!\n\n` +
-          quote("Maak een ticket aan om je prijs te claimen.")
+        `${nieuw ? "Nieuwe winnaar: " : ""}${mentions(ids)} ${ids.length === 1 ? "wint" : "winnen"} **${prijs}**!\n` +
+          `Maak een ticket aan om te claimen.`
       ),
   ],
   allowedMentions: { users: ids, repliedUser: false },

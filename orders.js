@@ -23,7 +23,7 @@ const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij b
 const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in komen
 const BESTEL_COOLDOWN_MS = 2 * 60_000;          // wachttijd tussen twee bestellingen van dezelfde klant
 const PANEL_COMMAND = "!panel";                 // typ dit in een kanaal om het ticketpaneel neer te zetten
-const BANNER_URL = "";                          // makkelijkst: plak hier de link van de banner (zie uitleg), dan werkt het altijd
+const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif";                          // makkelijkst: plak hier de link van de banner (zie uitleg), dan werkt het altijd
 const BANNER_BESTAND = "ts-services-kerst-banner.gif"; // alternatief: dit bestand naast orders.js (of in de hoofdmap van de bot)
 
 const KLEUR = 0x00bfff; // alle embeds

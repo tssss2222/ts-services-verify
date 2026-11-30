@@ -15,8 +15,11 @@ const BEWAAR_DAGEN = 14;                 // afgelopen giveaways blijven zo lang 
 
 const CHECK_MS = 15_000;
 const BESTAND = fileURLToPath(new URL("giveaways.json", import.meta.url));
-const UP_URL = process.env.UPSTASH_REDIS_REST_URL;     // optioneel: bewaren in Upstash (blijft bestaan bij herstart/deploy)
-const UP_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+// optioneel: bewaren in Upstash (blijft bestaan bij herstart/deploy). Werkt met UPSTASH_URL + UPSTASH_TOKEN
+// (zoals bij jou op Render) of met UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN.
+const UP_URL_RAW = (process.env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_URL || "").trim().replace(/\/+$/, "");
+const UP_URL = UP_URL_RAW.startsWith("http") ? UP_URL_RAW : "";
+const UP_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.UPSTASH_TOKEN || "").trim();
 const UP_KEY = "ts_giveaways";
 
 const EENHEID = { m: 60_000, u: 3_600_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };

@@ -1,6 +1,7 @@
 import { Client, GatewayIntentBits } from "discord.js";
 import setupOrders from "./orders.js";
 import setupStats from "./stats.js";
+import setupGiveaway from "./giveaway.js";
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;

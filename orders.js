@@ -22,7 +22,10 @@ const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in 
 const BESTEL_COOLDOWN_MS = 2 * 60_000;          // wachttijd tussen twee bestellingen van dezelfde klant
 
 // De kleur van ALLE embeds. Zet hier de hexcode van jouw kleur uit de foto (0x + 6 tekens).
-const KLEUR = 0x5865f2;
+const KLEUR = 0x00bfff;
+const GEEL = 0xfee75c;  // reviews
+const GROEN = 0x57f287; // geaccepteerd
+const ROOD = 0xed4245;  // afgewezen
 
 // Diensten in het keuzemenu van /bestel
 const SERVICES = [
@@ -70,12 +73,8 @@ const maakRef = () => Date.now().toString(36).slice(-5).toUpperCase();
 const refUit = (embed) => veld(embed, F_REF)?.replace("#", "");
 const betaalTekst = (p) => `${p.tekst} ${p.naam}`;
 
-// serverlogo als thumbnail (alleen als de server er een heeft)
-const metLogo = (embed, guild) => {
-  const url = guild?.iconURL();
-  if (url) embed.setThumbnail(url);
-  return embed;
-};
+// geen thumbnail meer: op telefoon neemt die ruimte in en wordt de tekst smal gedrukt
+const metLogo = (embed) => embed;
 
 const ticketKnoppen = (behandeld) =>
   new ActionRowBuilder().addComponents(
@@ -93,7 +92,7 @@ const bestelMenu = () =>
         SERVICES.map((s, idx) => ({
           label: s.naam,
           value: String(idx),
-          description: `${s.prijs}  ·  ${s.kort}`.slice(0, 100),
+          description: `${s.prijs} · ${s.kort}`.slice(0, 55),
           emoji: s.emoji,
         }))
       )
@@ -237,13 +236,13 @@ export default function setupOrders(client) {
       });
 
       const bijgewerkt = EmbedBuilder.from(order)
-        .setColor(KLEUR)
+        .setColor(GROEN)
         .addFields({ name: "Geaccepteerd", value: `Door <@${i.user.id}>\nTicket: ${channel}` });
       await i.editReply({ embeds: [bijgewerkt], components: [] });
 
       const dm = metLogo(
         new EmbedBuilder()
-          .setColor(KLEUR)
+          .setColor(GROEN)
           .setTitle("Bestelling geaccepteerd")
           .setDescription(
             `Goed nieuws, je bestelling voor **${dienst}** is geaccepteerd.\n\n` +
@@ -599,14 +598,14 @@ export default function setupOrders(client) {
         const ref = refUit(order);
 
         const embed = EmbedBuilder.from(order)
-          .setColor(KLEUR)
+          .setColor(ROOD)
           .addFields({ name: "Afgewezen", value: `Door <@${i.user.id}>\n**Reden**\n${quote(reden)}` });
         await i.update({ embeds: [embed], components: [] });
 
         const user = await client.users.fetch(userId).catch(() => null);
         const dm = metLogo(
           new EmbedBuilder()
-            .setColor(KLEUR)
+            .setColor(ROOD)
             .setTitle("Bestelling afgewezen")
             .setDescription(
               `Helaas hebben we je bestelling voor **${dienst}** moeten afwijzen.\n\n` +
@@ -631,7 +630,7 @@ export default function setupOrders(client) {
         // let op: titel "Nieuwe review" en "n/5" worden door stats.js gelezen
         const embed = metLogo(
           new EmbedBuilder()
-            .setColor(KLEUR)
+            .setColor(GEEL)
             .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
             .setTitle("Nieuwe review")
             .setDescription(`**${"★".repeat(sterren)}${"☆".repeat(5 - sterren)}**  ${sterren}/5\n\n${quote(tekst)}`)

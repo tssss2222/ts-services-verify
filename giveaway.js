@@ -91,7 +91,7 @@ const basisEmbed = () => {
   return embed;
 };
 
-const lopendEmbed = (g, guild) =>
+const lopendEmbed = 
   basisEmbed(guild).setDescription(
     [
       `# GIVEAWAY`,

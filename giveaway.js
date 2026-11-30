@@ -84,14 +84,17 @@ async function opslaan(data) {
  *  OPMAAK
  * ============================================================ */
 
-const basisEmbed = () => {
-  const embed = new EmbedBuilder().setColor(KLEUR);
+// Titel = server-logo + tekst (een embed-titel zelf kan geen plaatje bevatten)
+const basisEmbed = (guild, titel) => {
+  const embed = new EmbedBuilder()
+    .setColor(KLEUR)
+    .setAuthor({ name: titel, iconURL: guild?.iconURL({ size: 128 }) ?? undefined });
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
 };
 
-const lopendEmbed = (g) =>
-  basisEmbed().setDescription(
+const lopendEmbed = (g, guild) =>
+  basisEmbed(guild, "Giveaway").setDescription(
     [
       `> Klik op de knop hieronder om mee te doen!`,
       `🎁 **${g.prijs}**`,
@@ -100,8 +103,8 @@ const lopendEmbed = (g) =>
     ].join("\n")
   );
 
-const eindEmbed = (g) =>
-  basisEmbed().setDescription(
+const eindEmbed = (g, guild) =>
+  basisEmbed(guild, "Giveaway beëindigd").setDescription(
     [
       `> Deze giveaway is afgelopen. Bedankt voor het meedoen!`,
       `🎁 **${g.prijs}**`,
@@ -209,7 +212,7 @@ export default function setupGiveaway(client) {
       bewaar();
 
       if (!bericht) return;
-      await bericht.edit({ embeds: [eindEmbed(g)], components: [knoppen(g, true)] }).catch(() => {});
+      await bericht.edit({ embeds: [eindEmbed(g, guild)], components: [knoppen(g, true)] }).catch(() => {});
       await bericht
         .reply(g.winnaarIds.length ? winnaarBericht(g.prijs, g.winnaarIds) : geenWinnaarBericht(g.prijs))
         .catch(() => {});
@@ -263,7 +266,7 @@ export default function setupGiveaway(client) {
       winnaarIds: [],
     };
 
-    const bericht = await m.channel.send({ embeds: [lopendEmbed(g)], components: [knoppen(g)] });
+    const bericht = await m.channel.send({ embeds: [lopendEmbed(g, m.guild)], components: [knoppen(g)] });
     state[bericht.id] = g;
     bewaar();
     m.delete().catch(() => {});
@@ -295,7 +298,7 @@ export default function setupGiveaway(client) {
     const bericht = await haalBericht(g, args[0]);
 
     if (!bericht) return m.channel.send(melding);
-    await bericht.edit({ embeds: [eindEmbed(g)] }).catch(() => {});
+    await bericht.edit({ embeds: [eindEmbed(g, guild)] }).catch(() => {});
     await bericht.reply(melding).catch(() => {});
   }
 

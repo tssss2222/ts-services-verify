@@ -1,7 +1,7 @@
 import { EmbedBuilder } from "discord.js";
 
 // ====== INSTELLEN ======
-const STATS_CHANNEL = "1576735081026949391";    // kanaal waar de statistieken in komen
+const STATS_CHANNEL = "1576981491991449818";    // kanaal waar de statistieken in komen
 const LOG_CHANNEL = "1574186411270082680";      // logs van gesloten tickets
 const REVIEWS_CHANNEL = "1574521795367665664";  // reviews
 const TICKET_CATEGORY = "1574183173259005952";  // categorie met de tickets
@@ -140,7 +140,7 @@ export default function setupStats(client) {
     const opSinds = Math.floor((Date.now() - (client.uptime ?? 0)) / 1000);
 
     const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
+      .setColor(0x00bfff)
       .setAuthor({ name: "TS SERVICES", iconURL: guild.iconURL() ?? undefined })
       .setTitle("Statistieken & prestaties")
       .setDescription(

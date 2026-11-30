@@ -97,7 +97,7 @@ const basisEmbed = () => {
 const lopendEmbed = (g, guild) =>
   basisEmbed(guild).setDescription(
     [
-      `# GIVEAWAY`,
+      `# GIVEAWAY GESTART`,
       `> Klik op de knop hieronder om mee te doen!`,
       `🎁 **${g.prijs}**`,
       `⏰ Eindigt <t:${unix(g.eindigt)}:R>`,

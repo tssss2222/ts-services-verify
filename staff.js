@@ -4,13 +4,13 @@
 // Commando: !staff
 //
 // Environment variables (Render):
-//   OWNER_ID                    -> jouw Discord gebruikers-ID (alleen jij mag omzet aanpassen)
+//   OWNER_ID                    -> OWNER_ID of OWNER_ID1 op Render (alleen eigenaar(s) mogen omzet aanpassen)
 //   STAFF_ROLE_IDS              -> staff-rol ID's, gescheiden door komma's (mogen het paneel openen)
 //   STAFF_LOG_CHANNEL_ID        -> (optioneel) kanaal voor staff-logs
 //   TICKET_CATEGORY_ID          -> (optioneel) categorie waar tickets in staan
 //   UPSTASH_URL / UPSTASH_TOKEN -> dezelfde als in server.js, bewaart data na herstart
 //
-// Intents nodig: Guilds, GuildMembers, GuildMessages, MessageContent
+// Intents nodig: Guilds, GuildMessages, MessageContent (heeft ai-vragenbot.js al)
 
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder,
@@ -19,7 +19,7 @@ import {
 import fs from 'fs';
 
 const COLOR = 0x00BFFF;
-const OWNER_ID = process.env.OWNER_ID;
+const OWNER_IDS = `${process.env.OWNER_ID || ''},${process.env.OWNER_ID1 || ''}`.split(',').map(s => s.trim()).filter(Boolean);
 const STAFF_ROLE_IDS = (process.env.STAFF_ROLE_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
 const LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
 const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID;
@@ -77,7 +77,7 @@ async function save() {
 // ---------- Helpers ----------
 const eur = n => `€${Number(n).toFixed(2).replace('.', ',')}`;
 const total = () => data.sales.reduce((s, x) => s + x.amount, 0);
-const isOwner = m => !!OWNER_ID && m.id === OWNER_ID;
+const isOwner = m => OWNER_IDS.includes(m.id);
 const isStaff = m => isOwner(m) || m.permissions?.has('Administrator') || m.roles?.cache.some(r => STAFF_ROLE_IDS.includes(r.id));
 const ts = d => `<t:${Math.floor(new Date(d).getTime() / 1000)}:R>`;
 const parseAmount = s => { const n = parseFloat(String(s).replace(',', '.').replace('€', '')); return Number.isFinite(n) && n >= 0 ? n : null; };

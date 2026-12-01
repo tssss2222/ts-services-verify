@@ -362,7 +362,8 @@ function settingsView(guild, member) {
 
   const btn = (id, label, emoji, style) =>
     new ButtonBuilder().setCustomId(`st:${id}`).setLabel(label).setEmoji(emoji).setStyle(style).setDisabled(!owner);
-  const tog = (id, label, emoji, v) => btn(id, label, emoji, v ? ButtonStyle.Success : ButtonStyle.Secondary);
+  const tog = (id, label, emoji, v, staffOk = false) =>
+    btn(id, label, emoji, v ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(!owner && !staffOk);
   const row1 = new ActionRowBuilder().addComponents(
     tog('set_welcome', 'Welkom', '👋', s.welcomeEnabled),
     tog('set_ping', 'Welkom-ping', '🔔', s.welcomePing),
@@ -377,8 +378,8 @@ function settingsView(guild, member) {
     btn('set_limits', 'Limieten', '📏', ButtonStyle.Primary),
   );
   const row3 = new ActionRowBuilder().addComponents(
-    tog('set_antilink', 'Anti-link', '🔗', s.antiLink),
-    tog('set_antispam', 'Anti-spam', '📵', s.antiSpam),
+    tog('set_antilink', 'Anti-link', '🔗', s.antiLink, true),
+    tog('set_antispam', 'Anti-spam', '📵', s.antiSpam, true),
     new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
   );
   return { embeds: [embed], components: [row1, row2, row3] };
@@ -390,17 +391,33 @@ function commandsView() {
 
 function revenueView(member) {
   const owner = isOwner(member);
-  const lines = data.sales.map((s, n) =>
-    `**${n + 1}.** ${s.item} — **${eur(s.amount)}** • ${s.method}${s.review ? ' • ✅ review' : ''}`);
+  const MAX = 25;
+  const start = Math.max(0, data.sales.length - MAX);
+  const rows = data.sales.slice(start).map((x, k) => ({
+    nr: String(start + k + 1),
+    bedrag: eur(x.amount),
+    methode: cut(x.method || '-', 9),
+    item: cut(x.item, 28),
+    review: x.review ? '✓' : '',
+  }));
+  const wNr = Math.max(1, ...rows.map(r => r.nr.length));
+  const wBe = Math.max(6, ...rows.map(r => r.bedrag.length));
+  const wMe = Math.max(7, ...rows.map(r => r.methode.length));
+  const wIt = Math.max(7, ...rows.map(r => r.item.length));
+  const line = (nr, be, me, it, rv) => `${nr.padStart(wNr)}  ${be.padStart(wBe)}  ${me.padEnd(wMe)}  ${it.padEnd(wIt)}  ${rv}`.trimEnd();
+  const table = rows.length
+    ? '```\n' + [line('#', 'Bedrag', 'Methode', 'Product', '★'), ...rows.map(r => line(r.nr, r.bedrag, r.methode, r.item, r.review))].join('\n') + '\n```'
+    : 'Nog geen verkopen.';
   const avg = data.sales.length ? total() / data.sales.length : 0;
+  const reviews = data.sales.filter(x => x.review).length;
   const embed = new EmbedBuilder().setColor(COLOR).setTitle('💰 Opbrengst')
-    .setDescription(lines.join('\n') || 'Nog geen verkopen.')
+    .setDescription(table + (start ? `\n*Laatste ${MAX} van ${data.sales.length} verkopen getoond.*` : ''))
     .addFields(
-      { name: 'Totaal', value: eur(total()), inline: true },
-      { name: 'Verkopen', value: String(data.sales.length), inline: true },
-      { name: 'Gemiddeld', value: eur(avg), inline: true },
+      { name: '💶 Totaal', value: `**${eur(total())}**`, inline: true },
+      { name: '🛒 Verkopen', value: `**${data.sales.length}**`, inline: true },
+      { name: '📊 Gemiddeld', value: `**${eur(avg)}**`, inline: true },
     )
-    .setFooter({ text: owner ? 'Jij (eigenaar) kunt bedragen aanpassen' : 'Alleen de eigenaar kan bedragen aanpassen' });
+    .setFooter({ text: `★ = review ontvangen (${reviews}/${data.sales.length})  •  ${owner ? 'Jij (eigenaar) kunt bedragen aanpassen' : 'Alleen de eigenaar kan bedragen aanpassen'}` });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('st:sale_add').setLabel('Toevoegen').setEmoji('➕').setStyle(ButtonStyle.Success).setDisabled(!owner),
     new ButtonBuilder().setCustomId('st:sale_edit').setLabel('Bewerken').setEmoji('✏️').setStyle(ButtonStyle.Primary).setDisabled(!owner),
@@ -525,7 +542,7 @@ const COMMANDS = [
   { cat: '👤 Leden', name: 'scope', usage: 'scope <@lid|id>', desc: 'Profiel van een lid met moderatieknoppen', alias: ['userinfo', 'whois'] },
   { cat: '👤 Leden', name: 'nick', usage: 'nick <@lid> <naam|reset>', desc: 'Verandert de bijnaam van een lid' },
   { cat: '👤 Leden', name: 'role', usage: 'role <@lid> <@rol>', desc: 'Geeft of haalt een rol (wisselt)' },
-  { cat: '🛡️ Automod', name: 'anti', usage: 'anti <link|spam> <aan|uit>', desc: 'Zet anti-link of anti-spam (te vaak taggen) aan of uit. Ook: `anti status`, `anti spam limiet <aantal> <sec> [min]`, `anti whitelist <add|remove|lijst> [domein]`', owner: true },
+  { cat: '🛡️ Automod', name: 'anti', usage: 'anti <link|spam> <aan|uit>', desc: 'Zet anti-link of anti-spam (te vaak taggen) aan of uit. Ook: `anti status`, `anti spam limiet <aantal> <sec> [min]`, `anti whitelist <add|remove|lijst> [domein]`' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
   { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
@@ -663,7 +680,6 @@ const HANDLERS = {
     return say(m, `✅ ${has ? 'Rol weggehaald van' : 'Rol gegeven aan'} <@${id}>.`);
   },
   async anti(m, args, d) {
-    if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
     const s = data.settings;
     const sub = (args[0] || '').toLowerCase();
     const val = (args[1] || '').toLowerCase();
@@ -805,7 +821,7 @@ export default function setupStaff(client) {
 
         // Instellingen (eigenaar)
         if (key.startsWith('set_')) {
-          if (!isOwner(i.member)) return ownerOnly();
+          if (!isOwner(i.member) && key !== 'set_antilink' && key !== 'set_antispam') return ownerOnly();
           const s = data.settings;
           const toggles = {
             set_welcome: ['welcomeEnabled', 'welkomstbericht'],

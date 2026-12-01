@@ -56,6 +56,12 @@ const DEFAULTS = {
   purgeMax: 100,
   autoTimeoutWarns: 0,
   autoTimeoutMinutes: 60,
+  antiLink: false,
+  antiSpam: false,
+  linkWhitelist: ['tenor.com', 'giphy.com', 'discord.com', 'discordapp.com', 'discordapp.net'],
+  antiPingMax: 3,
+  antiPingWindow: 60,
+  antiPingTimeout: 10,
 };
 let data = null;
 
@@ -104,7 +110,8 @@ async function save() {
   } catch (e) { console.error('[staff] opslaan mislukt:', e.message); }
 }
 
-// Wordt door welcome.js gebruikt
+// Wordt door welcome.js en automod.js gebruikt
+export { addLog, save as saveData, isStaff, isOwner, doAction, OWNER_IDS, TICKET_CATEGORY_ID };
 export async function getSettings() {
   await load();
   return data.settings;
@@ -337,7 +344,7 @@ function settingsView(guild, member) {
       },
       {
         name: '🛡️ Moderatie',
-        value: `Commando's (\`${PREFIX}\`): ${on(s.commandsEnabled)}\nDM bij warn: ${on(s.dmOnWarn)}\nAuto-timeout: ${s.autoTimeoutWarns ? `na ${s.autoTimeoutWarns} warns (${s.autoTimeoutMinutes} min)` : '🔴 Uit'}\nMax purge: ${s.purgeMax}`,
+        value: `Commando's (\`${PREFIX}\`): ${on(s.commandsEnabled)}\nAnti-link: ${on(s.antiLink)}\nAnti-spam (tags): ${on(s.antiSpam)}\nDM bij warn: ${on(s.dmOnWarn)}\nAuto-timeout: ${s.autoTimeoutWarns ? `na ${s.autoTimeoutWarns} warns (${s.autoTimeoutMinutes} min)` : '🔴 Uit'}\nMax purge: ${s.purgeMax}`,
         inline: true,
       },
       {
@@ -369,7 +376,12 @@ function settingsView(guild, member) {
     btn('set_role', 'Auto-rol', '🏷️', ButtonStyle.Primary),
     btn('set_limits', 'Limieten', '📏', ButtonStyle.Primary),
   );
-  return { embeds: [embed], components: [row1, row2, backRow()] };
+  const row3 = new ActionRowBuilder().addComponents(
+    tog('set_antilink', 'Anti-link', '🔗', s.antiLink),
+    tog('set_antispam', 'Anti-spam', '📵', s.antiSpam),
+    new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
+  );
+  return { embeds: [embed], components: [row1, row2, row3] };
 }
 
 function commandsView() {
@@ -513,6 +525,7 @@ const COMMANDS = [
   { cat: '👤 Leden', name: 'scope', usage: 'scope <@lid|id>', desc: 'Profiel van een lid met moderatieknoppen', alias: ['userinfo', 'whois'] },
   { cat: '👤 Leden', name: 'nick', usage: 'nick <@lid> <naam|reset>', desc: 'Verandert de bijnaam van een lid' },
   { cat: '👤 Leden', name: 'role', usage: 'role <@lid> <@rol>', desc: 'Geeft of haalt een rol (wisselt)' },
+  { cat: '🛡️ Automod', name: 'anti', usage: 'anti <link|spam> <aan|uit>', desc: 'Zet anti-link of anti-spam (te vaak taggen) aan of uit. Ook: `anti status`, `anti spam limiet <aantal> <sec> [min]`, `anti whitelist <add|remove|lijst> [domein]`', owner: true },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
   { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
@@ -649,6 +662,54 @@ const HANDLERS = {
     await addLog(m.guild, `🏷️ <@${m.author.id}> ${has ? 'haalde' : 'gaf'} <@&${rid}> ${has ? 'van' : 'aan'} <@${id}>`);
     return say(m, `✅ ${has ? 'Rol weggehaald van' : 'Rol gegeven aan'} <@${id}>.`);
   },
+  async anti(m, args, d) {
+    if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
+    const s = data.settings;
+    const sub = (args[0] || '').toLowerCase();
+    const val = (args[1] || '').toLowerCase();
+    const state = v => (['aan', 'on', 'true', '1'].includes(v) ? true : ['uit', 'off', 'false', '0'].includes(v) ? false : null);
+    const on = v => (v ? '🟢 Aan' : '🔴 Uit');
+    const props = { link: ['antiLink', 'Anti-link'], spam: ['antiSpam', 'Anti-spam (tags)'] };
+
+    if (!sub || sub === 'status') {
+      const embed = new EmbedBuilder().setColor(COLOR).setTitle('🛡️ Automod')
+        .addFields(
+          { name: '🔗 Anti-link', value: `${on(s.antiLink)}\nToegestaan: ${s.linkWhitelist.length ? s.linkWhitelist.join(', ') : 'niets'}\nTickets zijn uitgezonderd, staff ook.`, inline: true },
+          { name: '📵 Anti-spam (tags)', value: `${on(s.antiSpam)}\nBij ${s.antiPingMax} tags van de eigenaar binnen ${s.antiPingWindow}s → ${s.antiPingTimeout} min timeout.`, inline: true },
+        )
+        .setFooter({ text: `${PREFIX}anti link aan/uit • ${PREFIX}anti spam aan/uit` });
+      return m.reply({ embeds: [embed], allowedMentions: { repliedUser: false } });
+    }
+
+    if (sub === 'whitelist') {
+      const act = val; const dom = (args[2] || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+      if (act === 'lijst' || act === 'list' || !act) return say(m, `📋 Toegestane domeinen: ${s.linkWhitelist.join(', ') || 'geen'}`);
+      if (!dom || !['add', 'remove'].includes(act)) return say(m, `❌ Gebruik: \`${PREFIX}anti whitelist <add|remove|lijst> [domein]\``);
+      if (act === 'add' && !s.linkWhitelist.includes(dom)) s.linkWhitelist.push(dom);
+      if (act === 'remove') s.linkWhitelist = s.linkWhitelist.filter(x => x !== dom);
+      await addLog(m.guild, `🔗 <@${m.author.id}> ${act === 'add' ? 'staat' : 'blokkeert'} links naar ${dom} ${act === 'add' ? 'toe' : 'weer'}`);
+      return say(m, `✅ Domein **${dom}** ${act === 'add' ? 'toegevoegd aan' : 'verwijderd uit'} de toegestane lijst.`);
+    }
+
+    if (sub === 'spam' && val === 'limiet') {
+      const n = parseInt(args[2], 10), sec = parseInt(args[3], 10), min = args[4] ? parseInt(args[4], 10) : s.antiPingTimeout;
+      if (!(n >= 2 && n <= 20) || !(sec >= 5 && sec <= 3600) || !(min >= 1 && min <= 40320))
+        return say(m, `❌ Gebruik: \`${PREFIX}anti spam limiet <2-20 tags> <5-3600 sec> [timeout-min]\``);
+      Object.assign(s, { antiPingMax: n, antiPingWindow: sec, antiPingTimeout: min });
+      await addLog(m.guild, `📵 <@${m.author.id}> zette de anti-spam limiet op ${n} tags per ${sec}s (${min} min timeout)`);
+      return say(m, `✅ Bij **${n}** tags binnen **${sec}s** volgt **${min} min** timeout.`);
+    }
+
+    if (props[sub]) {
+      const v = state(val);
+      if (v === null) return say(m, `❌ Gebruik: \`${PREFIX}anti ${sub} aan\` of \`${PREFIX}anti ${sub} uit\``);
+      const [prop, naam] = props[sub];
+      s[prop] = v;
+      await addLog(m.guild, `🛡️ <@${m.author.id}> zette ${naam.toLowerCase()} ${v ? 'aan' : 'uit'}`);
+      return say(m, `${v ? '🟢' : '🔴'} **${naam}** staat nu **${v ? 'aan' : 'uit'}**.`);
+    }
+    return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+  },
   async say(m, args, d) {
     const text = m.content.trim().slice(PREFIX.length).replace(/^\S+\s*/, '');
     if (!text) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
@@ -659,6 +720,9 @@ const HANDLERS = {
 
 // ---------- Registratie ----------
 export default function setupStaff(client) {
+  // automod (anti-link / anti-spam) start automatisch mee
+  import('./automod.js').then(mod => mod.default(client)).catch(e => console.error('[staff] automod laden mislukt:', e));
+
   client.on('messageCreate', async (m) => {
     if (m.author.bot || !m.guild || !m.member) return;
     const content = m.content.trim();
@@ -748,6 +812,8 @@ export default function setupStaff(client) {
             set_ping: ['welcomePing', 'ping bij welkom'],
             set_dm: ['dmOnWarn', 'DM bij warn'],
             set_cmds: ['commandsEnabled', "staff-commando's"],
+            set_antilink: ['antiLink', 'anti-link'],
+            set_antispam: ['antiSpam', 'anti-spam (tags)'],
           };
           if (toggles[key]) {
             const [prop, naam] = toggles[key];

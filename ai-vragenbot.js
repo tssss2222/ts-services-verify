@@ -116,6 +116,7 @@ if (!DISCORD_TOKEN || !GROQ_API_KEY || !CHANNEL_ID) {
   setupStats(client);    // live statistieken
   setupGiveaway(client); // giveaways (!giveaway, !gend, !reroll)
   setupStaff(client);    // staff-paneel (!staff)
+  setupLevels(client);   // level-systeem (!rank, !top, !rewards, !coupons)
 
   const lastUsed = new Map();   // userId -> tijdstip laatste vraag
   const geheugen = new Map();   // userId -> { berichten: [], tijd }

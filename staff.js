@@ -542,6 +542,9 @@ const COMMANDS = [
   { cat: '👤 Leden', name: 'nick', usage: 'nick <@lid> <naam|reset>', desc: 'Verandert de bijnaam van een lid' },
   { cat: '👤 Leden', name: 'role', usage: 'role <@lid> <@rol>', desc: 'Geeft of haalt een rol (wisselt)' },
   { cat: '🛡️ Automod', name: 'anti', usage: 'anti <link|spam> <aan|uit>', desc: 'Zet anti-link of anti-spam (te vaak taggen) aan of uit. Ook: `anti status`, `anti spam limiet <aantal> <sec> [min]`, `anti whitelist <add|remove|lijst> [domein]`' },
+  { cat: '🎚️ Levels', name: 'xp', external: true, usage: 'xp <add|remove|set> <@lid> <aantal>', desc: 'Past de xp van een lid aan (alleen eigenaar)' },
+  { cat: '🎚️ Levels', name: 'coupon', external: true, usage: 'coupon <check|use> <code>', desc: 'Controleert een coupon of markeert hem als gebruikt' },
+  { cat: '🎚️ Levels', name: 'coupon-give', external: true, usage: 'coupon give <@lid> <korting <%>|gratis <product>>', desc: 'Geeft handmatig een coupon (alleen eigenaar)' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
   { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
@@ -549,7 +552,7 @@ const COMMANDS = [
 
 function commandsEmbed() {
   const embed = new EmbedBuilder().setColor(COLOR).setTitle("📖 Staff commando's")
-    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.`);
+    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.\nLeden gebruiken \`/rank\`, \`/top\`, \`/rewards\` en \`/coupons\`.`);
   for (const cat of [...new Set(COMMANDS.map(c => c.cat))]) {
     embed.addFields({
       name: cat,
@@ -753,6 +756,7 @@ export default function setupStaff(client) {
     const name = (args.shift() || '').toLowerCase();
     const def = COMMANDS.find(c => c.name === name || c.alias?.includes(name));
     if (!def || !isStaff(m.member)) return;
+    if (def.external) return; // wordt door levels.js afgehandeld
     await load();
     if (!data.settings.commandsEnabled && !isOwner(m.member)) return say(m, '⛔ Staff-commando\'s staan uit (Instellingen).');
     try {

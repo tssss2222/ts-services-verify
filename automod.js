@@ -11,6 +11,7 @@ const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>]+|discord(?:app)?\.(?:gg|com\/invit
 function hasBlockedLink(text, whitelist) {
   const found = text.match(LINK_RE) || [];
   return found.some((l) => {
+    if (/discord(?:app)?\.(?:gg|com\/invite)\//i.test(l)) return true; // server-uitnodigingen altijd blokkeren
     const host = l.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[/?#]/)[0].toLowerCase();
     return !whitelist.some((w) => host === w || host.endsWith('.' + w));
   });

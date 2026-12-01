@@ -2,6 +2,7 @@ import { Client, GatewayIntentBits } from "discord.js";
 import setupOrders from "./orders.js";
 import setupStats from "./stats.js";
 import setupGiveaway from "./giveaway.js";
+import setupStaff from "./staff.js";
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
@@ -15,7 +16,7 @@ const MAX_VRAAG = 1000;             // maximale lengte van een vraag
 
 // Alleen deze Discord-gebruiker(s) mogen !ai aan en !ai uit gebruiken.
 // Zet op Render de variabele OWNER_ID met jouw Discord gebruikers-ID (meerdere? scheid met een komma).
-const EIGENAARS = (process.env.OWNER_ID || "").split(",").map((x) => x.trim()).filter(Boolean);
+const EIGENAARS = `${process.env.OWNER_ID || ""},${process.env.OWNER_ID1 || ""}`.split(",").map((x) => x.trim()).filter(Boolean);
 
 // Kanaal waar het ticketpaneel staat. Pas dit ID aan als het een ander kanaal is.
 const TICKET_KANAAL_ID = "1574174907665883237";
@@ -113,6 +114,7 @@ if (!DISCORD_TOKEN || !GROQ_API_KEY || !CHANNEL_ID) {
   setupOrders(client);   // ticketpaneel (!panel), bestellingen en reviews
   setupStats(client);    // live statistieken
   setupGiveaway(client); // giveaways (!giveaway, !gend, !reroll)
+  setupStaff(client);    // staff-paneel (!staff)
 
   const lastUsed = new Map();   // userId -> tijdstip laatste vraag
   const geheugen = new Map();   // userId -> { berichten: [], tijd }

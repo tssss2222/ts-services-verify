@@ -1,0 +1,377 @@
+// levels.js — Level-systeem voor TS SERVICES (discord.js v14)
+// Gebruik (in je index.js):  import setupLevels from './levels.js';  setupLevels(client);
+//
+// Leden: xp per bericht -> levels -> coupons (korting of gratis product).
+//   !rank [@lid]   je level, xp en voortgang
+//   !top           top 10
+//   !rewards       alle beloningen
+//   !coupons       je coupons (komen in je DM)
+// Staff (prefix -):
+//   -coupon check <code>                      status van een coupon
+//   -coupon use <code>                        markeer als gebruikt (bij het afrekenen)
+// Eigenaar:
+//   -xp add|remove|set <@lid> <aantal>        xp aanpassen
+//   -coupon give <@lid> korting <procent>     handmatig korting geven
+//   -coupon give <@lid> gratis <product>      handmatig iets gratis geven
+//
+// Environment variables (optioneel):
+//   LEVEL_CHANNEL_ID            -> kanaal voor level-up berichten (standaard: 1577436132629676062)
+//   LEVEL_IGNORE_CHANNEL_IDS    -> kanaal-ID's zonder xp, gescheiden door komma's
+//   UPSTASH_URL / UPSTASH_TOKEN -> bewaart data na herstart (zelfde als staff.js)
+
+import { EmbedBuilder } from 'discord.js';
+import fs from 'fs';
+import { isStaff, isOwner, TICKET_CATEGORY_ID } from './staff.js';
+
+const COLOR = 0x00BFFF;
+
+// ---------- Instellingen (hier aanpassen) ----------
+const XP_MIN = 15;              // xp per bericht (willekeurig tussen min en max)
+const XP_MAX = 25;
+const COOLDOWN = 60 * 1000;     // 1x per minuut xp
+const MIN_LEN = 4;              // minimale lengte van een bericht (zonder links/tags)
+const COUPON_DAYS = 60;         // coupon verloopt na zoveel dagen (0 = nooit)
+
+// Beloningen: type 'discount' = korting in %, type 'free' = gratis product
+const REWARDS = [
+  { level: 5, type: 'discount', percent: 5 },
+  { level: 10, type: 'discount', percent: 10 },
+  { level: 15, type: 'discount', percent: 15 },
+  { level: 25, type: 'free', item: 'Custom pfp' },
+  { level: 35, type: 'discount', percent: 20 },
+  { level: 50, type: 'free', item: 'Custom animated banner' },
+];
+
+// ---------- Opslag ----------
+const LEVEL_CHANNEL_ID = process.env.LEVEL_CHANNEL_ID || '1577436132629676062';
+const IGNORE_CHANNELS = (process.env.LEVEL_IGNORE_CHANNEL_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+const UP_URL = process.env.UPSTASH_URL;
+const UP_TOKEN = process.env.UPSTASH_TOKEN;
+const KEY = 'ts:levels';
+const FILE = './levels-data.json';
+
+let data = null;
+let dirty = false;
+
+async function load() {
+  if (data) return;
+  try {
+    if (UP_URL && UP_TOKEN) {
+      const r = await fetch(UP_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${UP_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(['GET', KEY]),
+      });
+      const j = await r.json();
+      if (j.result) { data = JSON.parse(j.result); data.users ||= {}; return; }
+    } else if (fs.existsSync(FILE)) {
+      data = JSON.parse(fs.readFileSync(FILE, 'utf8')); data.users ||= {}; return;
+    }
+  } catch (e) { console.error('[levels] laden mislukt:', e.message); }
+  data = { users: {} };
+}
+
+async function save() {
+  try {
+    if (UP_URL && UP_TOKEN) {
+      await fetch(UP_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${UP_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(['SET', KEY, JSON.stringify(data)]),
+      });
+    } else {
+      fs.writeFileSync(FILE, JSON.stringify(data, null, 2));
+    }
+  } catch (e) { console.error('[levels] opslaan mislukt:', e.message); }
+}
+
+// ---------- Level-berekening ----------
+const need = l => 5 * l * l + 50 * l + 100; // xp om van level l naar l+1 te gaan
+function levelInfo(xp) {
+  let level = 0, rest = xp;
+  while (rest >= need(level)) { rest -= need(level); level++; }
+  return { level, cur: rest, need: need(level) };
+}
+
+// ---------- Helpers ----------
+const bar = (cur, max, len = 12) => {
+  const f = Math.max(0, Math.min(len, Math.round((cur / max) * len)));
+  return '▰'.repeat(f) + '▱'.repeat(len - f);
+};
+const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+const idOf = s => s?.match(/^<@!?(\d+)>$/)?.[1] || (/^\d{15,25}$/.test(s || '') ? s : null);
+const say = (m, text) => m.reply({ embeds: [new EmbedBuilder().setColor(COLOR).setDescription(text)], allowedMentions: { parse: [], repliedUser: false } });
+const getUser = id => (data.users[id] ||= { xp: 0, msgs: 0, lastAt: 0, lastMsg: '', coupons: [] });
+const label = c => (c.type === 'discount' ? `${c.percent}% korting` : `Gratis: ${c.item}`);
+const isExpired = c => COUPON_DAYS > 0 && Date.now() - c.at > COUPON_DAYS * 86400000;
+const expiresAt = c => (COUPON_DAYS > 0 ? `<t:${Math.floor((c.at + COUPON_DAYS * 86400000) / 1000)}:D>` : 'nooit');
+const active = u => u.coupons.filter(c => !c.used && !isExpired(c));
+
+function makeCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (;;) {
+    let code = 'TS-';
+    for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    if (!findCoupon(code)) return code;
+  }
+}
+
+function findCoupon(code) {
+  code = String(code || '').toUpperCase();
+  for (const [uid, u] of Object.entries(data.users)) {
+    const c = u.coupons.find(x => x.code === code);
+    if (c) return { uid, u, c };
+  }
+  return null;
+}
+
+function newCoupon(u, fields) {
+  const c = { code: makeCode(), used: false, at: Date.now(), ...fields };
+  u.coupons.push(c);
+  return c;
+}
+
+function grantRewards(u, from, to) {
+  const got = [];
+  for (const r of REWARDS) {
+    if (r.level > from && r.level <= to) {
+      got.push(newCoupon(u, { type: r.type, percent: r.percent, item: r.item, level: r.level }));
+    }
+  }
+  return got;
+}
+
+function ranking() {
+  return Object.entries(data.users).filter(([, u]) => u.xp > 0).sort((a, b) => b[1].xp - a[1].xp);
+}
+
+async function dmCoupons(user, coupons, titel) {
+  const embed = new EmbedBuilder().setColor(COLOR).setTitle(titel)
+    .setDescription(
+      coupons.map(c => `🎟️ **${label(c)}**\nCode: \`${c.code}\`\nGeldig tot: ${expiresAt(c)}`).join('\n\n') +
+      '\n\nOpen een ticket bij **TS SERVICES** en geef de code door aan het team. Elke code werkt maar één keer.'
+    );
+  return user.send({ embeds: [embed] }).then(() => true).catch(() => false);
+}
+
+async function announce(m, member, from, to, got) {
+  const ch = (LEVEL_CHANNEL_ID && await m.guild.channels.fetch(LEVEL_CHANNEL_ID).catch(() => null)) || m.channel;
+  let dmOk = true;
+  if (got.length) dmOk = await dmCoupons(m.author, got, '🎁 Je hebt een beloning verdiend!');
+  let text = `<@${m.author.id}> is nu **level ${to}**! 🎉`;
+  if (got.length) {
+    text += `\n\n🎁 **Beloning:** ${got.map(label).join(', ')}`;
+    text += dmOk ? '\n📬 Je code staat in je DM.' : '\n⚠️ DM mislukt. Zet je DM\'s aan en gebruik `!coupons`.';
+  }
+  const embed = new EmbedBuilder().setColor(COLOR)
+    .setAuthor({ name: 'Level up!', iconURL: m.author.displayAvatarURL() })
+    .setThumbnail(m.author.displayAvatarURL())
+    .setDescription(text);
+  return ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
+}
+
+// ---------- Level-up verwerken ----------
+async function applyXp(m, userId, newXp) {
+  const u = getUser(userId);
+  const before = levelInfo(u.xp).level;
+  u.xp = Math.max(0, newXp);
+  const after = levelInfo(u.xp).level;
+  dirty = true;
+  return { u, before, after };
+}
+
+// ---------- Commando's ----------
+function rankEmbed(member, pos) {
+  const u = getUser(member.id);
+  const info = levelInfo(u.xp);
+  const next = REWARDS.find(r => r.level > info.level);
+  const embed = new EmbedBuilder().setColor(COLOR)
+    .setAuthor({ name: member.displayName, iconURL: member.displayAvatarURL() })
+    .setTitle(`Level ${info.level}`)
+    .setDescription(`${bar(info.cur, info.need)}\n**${info.cur}** / **${info.need}** xp tot level ${info.level + 1}`)
+    .addFields(
+      { name: '🏆 Positie', value: pos > 0 ? `#${pos}` : 'Nog niet in de ranglijst', inline: true },
+      { name: '✨ Totaal xp', value: String(u.xp), inline: true },
+      { name: '💬 Berichten', value: String(u.msgs), inline: true },
+      { name: '🎟️ Actieve coupons', value: String(active(u).length), inline: true },
+      { name: '🎁 Volgende beloning', value: next ? `Level ${next.level}: ${label(next)}` : 'Alles behaald! 👑', inline: true },
+    );
+  return embed;
+}
+
+const USER_COMMANDS = {
+  async rank(m, args) {
+    const id = idOf(args[0]) || m.author.id;
+    const member = await m.guild.members.fetch(id).catch(() => null);
+    if (!member) return say(m, '❌ Lid niet gevonden.');
+    const pos = ranking().findIndex(([uid]) => uid === id) + 1;
+    return m.reply({ embeds: [rankEmbed(member, pos)], allowedMentions: { parse: [], repliedUser: false } });
+  },
+
+  async top(m) {
+    const list = ranking().slice(0, 10);
+    const medals = ['🥇', '🥈', '🥉'];
+    const embed = new EmbedBuilder().setColor(COLOR).setTitle('🏆 Top 10')
+      .setDescription(list.length
+        ? list.map(([id, u], n) => `${medals[n] || `**${n + 1}.**`} <@${id}> • level **${levelInfo(u.xp).level}** • ${u.xp} xp`).join('\n')
+        : 'Nog niemand in de ranglijst.');
+    return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
+  },
+
+  async rewards(m) {
+    const lvl = levelInfo(getUser(m.author.id).xp).level;
+    const embed = new EmbedBuilder().setColor(COLOR).setTitle('🎁 Beloningen')
+      .setDescription(
+        REWARDS.map(r => `${lvl >= r.level ? '✅' : '🔒'} **Level ${r.level}** • ${label(r)}`).join('\n') +
+        `\n\nJe krijgt een code in je DM zodra je het level haalt. Open daarna een ticket en geef de code door.${COUPON_DAYS ? `\nCoupons zijn ${COUPON_DAYS} dagen geldig.` : ''}`
+      );
+    return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
+  },
+
+  async coupons(m) {
+    const u = getUser(m.author.id);
+    const list = active(u);
+    if (!list.length) return say(m, '🎟️ Je hebt geen actieve coupons. Blijf chatten om levels te halen!');
+    const ok = await dmCoupons(m.author, list, '🎟️ Jouw coupons');
+    return say(m, ok ? '📬 Ik heb je coupons in je DM gestuurd.' : '❌ Ik kan je geen DM sturen. Zet je DM\'s aan en probeer het opnieuw.');
+  },
+};
+
+async function staffCommand(m, name, args) {
+  // -xp <add|remove|set> <@lid> <aantal>   (eigenaar)
+  if (name === 'xp') {
+    if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
+    const act = (args[0] || '').toLowerCase();
+    const id = idOf(args[1]);
+    const n = parseInt(args[2], 10);
+    if (!['add', 'remove', 'set'].includes(act) || !id || !Number.isFinite(n) || n < 0)
+      return say(m, '❌ Gebruik: `-xp <add|remove|set> <@lid> <aantal>`');
+    const cur = getUser(id).xp;
+    const target = act === 'add' ? cur + n : act === 'remove' ? cur - n : n;
+    const { u, before, after } = await applyXp(m, id, target);
+    let extra = '';
+    if (after > before) {
+      const got = grantRewards(u, before, after);
+      if (got.length) {
+        const user = await m.client.users.fetch(id).catch(() => null);
+        const ok = user ? await dmCoupons(user, got, '🎁 Je hebt een beloning verdiend!') : false;
+        extra = `\n🎁 ${got.length} beloning(en) uitgedeeld${ok ? '' : ' (DM mislukt, lid kan `!coupons` gebruiken)'}.`;
+      }
+    }
+    await save(); dirty = false;
+    return say(m, `✅ <@${id}> heeft nu **${u.xp}** xp (level ${after}).${extra}`);
+  }
+
+  // -coupon <check|use|give> ...
+  if (name === 'coupon') {
+    const act = (args[0] || '').toLowerCase();
+
+    if (act === 'check' || act === 'use') {
+      if (!isStaff(m.member)) return;
+      const found = findCoupon(args[1]);
+      if (!found) return say(m, '❌ Die code bestaat niet.');
+      const { uid, c } = found;
+      const status = c.used ? '❌ Al gebruikt' : isExpired(c) ? '⌛ Verlopen' : '✅ Geldig';
+      if (act === 'use') {
+        if (c.used || isExpired(c)) return say(m, `❌ Deze coupon kan niet meer gebruikt worden (${status}).`);
+        c.used = true; c.usedBy = m.author.id; c.usedAt = Date.now();
+        await save(); dirty = false;
+        return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) van <@${uid}> is gebruikt.`);
+      }
+      const embed = new EmbedBuilder().setColor(COLOR).setTitle(`🎟️ ${c.code}`)
+        .addFields(
+          { name: 'Beloning', value: label(c), inline: true },
+          { name: 'Status', value: status, inline: true },
+          { name: 'Van', value: `<@${uid}>`, inline: true },
+          { name: 'Gekregen', value: `<t:${Math.floor(c.at / 1000)}:R>`, inline: true },
+          { name: 'Geldig tot', value: expiresAt(c), inline: true },
+        );
+      return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
+    }
+
+    if (act === 'give') {
+      if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
+      const id = idOf(args[1]);
+      const kind = (args[2] || '').toLowerCase();
+      if (!id || !['korting', 'gratis'].includes(kind))
+        return say(m, '❌ Gebruik: `-coupon give <@lid> korting <procent>` of `-coupon give <@lid> gratis <product>`');
+      let fields;
+      if (kind === 'korting') {
+        const p = parseInt(args[3], 10);
+        if (!(p >= 1 && p <= 100)) return say(m, '❌ Kies een percentage van 1 t/m 100.');
+        fields = { type: 'discount', percent: p };
+      } else {
+        const item = args.slice(3).join(' ');
+        if (!item) return say(m, '❌ Geef ook het product op.');
+        fields = { type: 'free', item: item.slice(0, 80) };
+      }
+      const c = newCoupon(getUser(id), fields);
+      const user = await m.client.users.fetch(id).catch(() => null);
+      const ok = user ? await dmCoupons(user, [c], '🎁 Je hebt een coupon gekregen!') : false;
+      await save(); dirty = false;
+      return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) gegeven aan <@${id}>.${ok ? '' : ' (DM mislukt, lid kan `!coupons` gebruiken)'}`);
+    }
+
+    return say(m, '❌ Gebruik: `-coupon <check|use> <code>` of `-coupon give <@lid> ...`');
+  }
+}
+
+// ---------- Registratie ----------
+export default function setupLevels(client) {
+  // Niet bij elk bericht opslaan, maar om de 15 seconden als er iets veranderd is
+  setInterval(async () => {
+    if (!data || !dirty) return;
+    dirty = false;
+    await save();
+  }, 15000);
+
+  client.on('messageCreate', async (m) => {
+    try {
+      if (m.author.bot || !m.guild || !m.member) return;
+      const content = m.content.trim();
+      if (!content) return;
+      await load();
+
+      // Commando's voor leden (!)
+      if (content.startsWith('!')) {
+        const [cmd, ...args] = content.slice(1).split(/\s+/);
+        const fn = USER_COMMANDS[(cmd || '').toLowerCase()];
+        if (fn) await fn(m, args);
+        return;
+      }
+
+      // Staff-commando's (-)
+      if (content.startsWith('-')) {
+        const [cmd, ...args] = content.slice(1).split(/\s+/);
+        const name = (cmd || '').toLowerCase();
+        if ((name === 'xp' || name === 'coupon') && isStaff(m.member)) await staffCommand(m, name, args);
+        return;
+      }
+
+      // Geen xp in tickets of genegeerde kanalen
+      if (IGNORE_CHANNELS.includes(m.channelId)) return;
+      if (TICKET_CATEGORY_ID && m.channel.parentId === TICKET_CATEGORY_ID) return;
+
+      // Links, tags en emoji's tellen niet mee voor de lengte
+      const clean = content.replace(/<a?:\w+:\d+>|<[@#][!&]?\d+>|https?:\/\/\S+/g, '').trim();
+      if (clean.length < MIN_LEN) return;
+
+      const u = getUser(m.author.id);
+      const now = Date.now();
+      if (now - u.lastAt < COOLDOWN) return;
+      if (clean.toLowerCase() === u.lastMsg) return; // zelfde bericht herhalen = geen xp
+      u.lastAt = now;
+      u.lastMsg = clean.toLowerCase();
+      u.msgs++;
+
+      const { before, after } = await applyXp(m, m.author.id, u.xp + rand(XP_MIN, XP_MAX));
+      if (after > before) {
+        const got = grantRewards(u, before, after);
+        await announce(m, m.member, before, after, got);
+        await save(); dirty = false;
+      }
+    } catch (e) {
+      console.error('[levels]', e);
+    }
+  });
+}

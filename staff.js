@@ -19,9 +19,11 @@ import fs from 'fs';
 
 const COLOR = 0x00BFFF;
 const OWNER_IDS = `${process.env.OWNER_ID || ''},${process.env.OWNER_ID1 || ''}`.split(',').map(s => s.trim()).filter(Boolean);
-const STAFF_ROLE_IDS = (process.env.STAFF_ROLE_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+// Zelfde staff-rol, bestelkanaal en ticketcategorie als in orders.js (met env als override)
+const STAFF_ROLE_IDS = `${process.env.STAFF_ROLE_IDS || ''},1574053745938014310`.split(',').map(s => s.trim()).filter(Boolean);
 const LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
-const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID;
+const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID || '1574183173259005952';
+const ORDERS_CHANNEL_ID = process.env.ORDERS_CHANNEL_ID || '1576724799495868536';
 const UP_URL = process.env.UPSTASH_URL;
 const UP_TOKEN = process.env.UPSTASH_TOKEN;
 const KEY = 'ts:staff';
@@ -37,7 +39,6 @@ const SEED = {
   ],
   warns: {},
   logs: [],
-  orders: [],
   todos: [],
   settings: { welcomeEnabled: true, welcomeChannel: '1573473602240512051' },
 };
@@ -47,7 +48,7 @@ function normalize() {
   data.sales ||= [];
   data.warns ||= {};
   data.logs ||= [];
-  data.orders ||= [];
+  delete data.orders; // bestellingen komen nu uit het ticketsysteem (orders.js)
   data.todos ||= [];
   data.settings ||= {};
   if (data.settings.welcomeEnabled === undefined) data.settings.welcomeEnabled = true;
@@ -102,16 +103,61 @@ const ts = d => `<t:${Math.floor(new Date(d).getTime() / 1000)}:R>`;
 const parseAmount = s => { const n = parseFloat(String(s).replace(',', '.').replace('€', '')); return Number.isFinite(n) && n >= 0 ? n : null; };
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
-const STATUS = {
-  open: { emoji: '🟡', label: 'Open' },
-  bezig: { emoji: '🔵', label: 'Bezig' },
-  klaar: { emoji: '✅', label: 'Klaar' },
-};
-
 function openTickets(guild) {
   return guild.channels.cache.filter(c =>
     c.type === 0 && (TICKET_CATEGORY_ID ? c.parentId === TICKET_CATEGORY_ID : c.name.toLowerCase().startsWith('ticket'))
   );
+}
+
+// ---------- Koppeling met orders.js ----------
+// Leest bestellingen uit het bestelkanaal (embeds van orders.js) en de voortgang uit de ticketkanalen.
+const STAPPEN = [
+  { emoji: '📥', naam: 'Ontvangen' },
+  { emoji: '🔍', naam: 'In behandeling' },
+  { emoji: '🔨', naam: 'Bezig' },
+  { emoji: '⏳', naam: 'Bijna klaar' },
+  { emoji: '✅', naam: 'Klaar' },
+];
+const fieldVal = (e, name) => e?.fields?.find(f => f.name === name)?.value;
+
+async function fetchOrders(guild) {
+  const ch = await guild.channels.fetch(ORDERS_CHANNEL_ID).catch(() => null);
+  if (!ch?.isTextBased()) return null;
+  const msgs = await ch.messages.fetch({ limit: 100 }).catch(() => null);
+  if (!msgs) return null;
+
+  const orders = [];
+  for (const m of msgs.values()) { // nieuw -> oud
+    const e = m.embeds[0];
+    if (!e?.title?.includes('Nieuwe bestelling')) continue;
+    const o = {
+      ref: (fieldVal(e, 'Bestelnummer') || '').replace('#', ''),
+      dienst: fieldVal(e, 'Dienst') || '-',
+      klant: fieldVal(e, 'Klant') || '-',
+      at: m.createdTimestamp,
+      state: 'wacht',
+      ticketId: null,
+      stap: null,
+    };
+    if (fieldVal(e, 'Afgewezen')) o.state = 'afgewezen';
+    else if (fieldVal(e, 'Geaccepteerd')) {
+      o.state = 'actief';
+      o.ticketId = fieldVal(e, 'Geaccepteerd').match(/<#(\d+)>/)?.[1] || null;
+    }
+    orders.push(o);
+    if (orders.length >= 25) break;
+  }
+
+  // voortgang uit het eerste bericht van elk ticket
+  await Promise.all(orders.filter(o => o.state === 'actief').map(async (o) => {
+    const t = o.ticketId && guild.channels.cache.get(o.ticketId);
+    if (!t) { o.state = 'gesloten'; return; }
+    const first = await t.messages.fetch({ limit: 1, after: '0' }).catch(() => null);
+    const vg = fieldVal(first?.first()?.embeds[0], 'Voortgang');
+    if (vg) o.stap = Math.max(0, (vg.match(/▰/g) || []).length - 1);
+    if (o.stap === STAPPEN.length - 1) o.state = 'klaar';
+  }));
+  return orders;
 }
 
 async function addLog(guild, text) {
@@ -138,7 +184,6 @@ const input = (id, label, style = TextInputStyle.Short, required = true, placeho
 function mainView(guild, member) {
   const naam = member?.displayName || 'staff';
   const rang = member && isOwner(member) ? '👑 Eigenaar' : '🛡️ Staff';
-  const openOrders = data.orders.filter(o => o.status !== 'klaar').length;
   const openTodos = data.todos.filter(t => !t.done).length;
   const embed = new EmbedBuilder().setColor(COLOR)
     .setAuthor({ name: 'TS SERVICES', iconURL: guild.iconURL() || undefined })
@@ -153,7 +198,7 @@ function mainView(guild, member) {
       { name: '👥  Leden', value: 'Zoek een lid, bekijk het profiel en waarschuw, geef een timeout, kick of ban.' },
       { name: '🖥️  Server-info', value: 'Statistieken en status van de server en de bot.' },
       { name: '🎫  Tickets', value: 'Bekijk welke tickets er open staan.' },
-      { name: '📦  Bestellingen', value: `Volg klantbestellingen. **${openOrders}** lopend.` },
+      { name: '📦  Bestellingen', value: 'Live overzicht van bestellingen en voortgang uit het ticketsysteem.' },
       { name: '✅  To-do', value: `Takenlijst voor het team. **${openTodos}** open.` },
       { name: '💰  Opbrengst', value: 'Overzicht van de verkopen. Alleen de eigenaar kan dit aanpassen.' },
       { name: '⚙️  Instellingen', value: 'Welkomstkaart en configuratie.' },
@@ -165,7 +210,7 @@ function mainView(guild, member) {
     { label: 'Leden', value: 'members', emoji: '👥', description: 'Zoeken, waarschuwen, timeout, kick, ban' },
     { label: 'Server-info', value: 'server', emoji: '🖥️', description: 'Statistieken van de server' },
     { label: 'Tickets', value: 'tickets', emoji: '🎫', description: 'Open tickets bekijken' },
-    { label: 'Bestellingen', value: 'orders', emoji: '📦', description: 'Klantbestellingen volgen' },
+    { label: 'Bestellingen', value: 'orders', emoji: '📦', description: 'Bestellingen en voortgang (live)' },
     { label: 'To-do', value: 'todo', emoji: '✅', description: 'Takenlijst van het team' },
     { label: 'Opbrengst', value: 'revenue', emoji: '💰', description: 'Verkopen en omzet' },
     { label: 'Instellingen', value: 'settings', emoji: '⚙️', description: 'Welkomstkaart en configuratie' },
@@ -196,34 +241,48 @@ function ticketsView(guild) {
   const list = [...openTickets(guild).values()];
   const embed = new EmbedBuilder().setColor(COLOR).setTitle('🎫 Open tickets')
     .setDescription(list.length
-      ? list.slice(0, 20).map(c => `<#${c.id}> • geopend ${ts(c.createdAt)}`).join('\n')
+      ? list.slice(0, 20).map(c => {
+        const owner = c.topic?.match(/^ticket:(\d+)/)?.[1];
+        return `<#${c.id}>${owner ? ` • <@${owner}>` : ''} • geopend ${ts(c.createdAt)}`;
+      }).join('\n')
       : 'Geen open tickets. 🎉')
     .setFooter({ text: `${list.length} open` });
   return { embeds: [embed], components: [backRow()] };
 }
 
-function ordersView(member) {
-  const owner = isOwner(member);
-  const lines = data.orders.slice(-15).map((o) => {
-    const n = data.orders.indexOf(o) + 1;
-    const st = STATUS[o.status] || STATUS.open;
-    return `**${n}.** ${st.emoji} **${cut(o.product, 40)}** — ${cut(o.customer, 30)}${o.amount != null ? ` • ${eur(o.amount)}` : ''} • ${ts(o.at)}`;
-  });
-  const count = s => data.orders.filter(o => o.status === s).length;
+async function ordersView(guild) {
+  const orders = await fetchOrders(guild);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('st:order_refresh').setLabel('Verversen').setEmoji('🔄').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setLabel('Bestel-kanaal').setEmoji('🛒').setStyle(ButtonStyle.Link)
+      .setURL(`https://discord.com/channels/${guild.id}/${ORDERS_CHANNEL_ID}`),
+    new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
+  );
+  if (!orders) {
+    const embed = new EmbedBuilder().setColor(COLOR).setTitle('📦 Bestellingen')
+      .setDescription('❌ Ik kan het bestel-kanaal niet lezen. Heeft de bot toegang (kanaal bekijken + berichtgeschiedenis)?');
+    return { embeds: [embed], components: [row] };
+  }
+
+  const label = (o) => {
+    if (o.state === 'wacht') return '🟡 Wacht op beoordeling';
+    if (o.state === 'afgewezen') return '🔴 Afgewezen';
+    if (o.state === 'gesloten') return '⚫ Ticket gesloten';
+    const s = STAPPEN[o.stap ?? 0];
+    return `${s.emoji} ${s.naam}`;
+  };
+  const lines = orders.slice(0, 12).map(o =>
+    `**#${o.ref}** ${label(o)}\n└ ${cut(o.dienst, 40)} • ${o.klant}${o.ticketId && o.state !== 'gesloten' ? ` • <#${o.ticketId}>` : ''} • ${ts(o.at)}`);
+  const count = (...st) => orders.filter(o => st.includes(o.state)).length;
   const embed = new EmbedBuilder().setColor(COLOR).setTitle('📦 Bestellingen')
     .setDescription(lines.join('\n') || 'Nog geen bestellingen.')
     .addFields(
-      { name: '🟡 Open', value: String(count('open')), inline: true },
-      { name: '🔵 Bezig', value: String(count('bezig')), inline: true },
-      { name: '✅ Klaar', value: String(count('klaar')), inline: true },
+      { name: '🟡 Wachtend', value: String(count('wacht')), inline: true },
+      { name: '🔵 Lopend', value: String(count('actief')), inline: true },
+      { name: '✅ Afgerond', value: String(count('klaar', 'gesloten')), inline: true },
+      { name: '🔴 Afgewezen', value: String(count('afgewezen')), inline: true },
     )
-    .setFooter({ text: data.orders.length > 15 ? `Laatste 15 van ${data.orders.length} getoond` : 'Nummers gebruik je bij status wijzigen' });
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('st:order_add').setLabel('Nieuw').setEmoji('➕').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId('st:order_status').setLabel('Status').setEmoji('🔄').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('st:order_del').setLabel('Verwijderen').setEmoji('🗑️').setStyle(ButtonStyle.Danger).setDisabled(!owner),
-    new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
-  );
+    .setFooter({ text: `Live uit het ticketsysteem • laatste ${orders.length} bestellingen` });
   return { embeds: [embed], components: [row] };
 }
 
@@ -381,7 +440,7 @@ export default function setupStaff(client) {
         if (v === 'members') return i.update(membersView());
         if (v === 'server') return i.update(serverView(i.guild, client));
         if (v === 'tickets') return i.update(ticketsView(i.guild));
-        if (v === 'orders') return i.update(ordersView(i.member));
+        if (v === 'orders') { await i.deferUpdate(); return i.editReply(await ordersView(i.guild)); }
         if (v === 'todo') return i.update(todoView());
         if (v === 'revenue') return i.update(revenueView(i.member));
         if (v === 'settings') return i.update(settingsView(i.guild, i.member));
@@ -405,16 +464,7 @@ export default function setupStaff(client) {
         }
 
         // Bestellingen
-        if (key === 'order_add') return i.showModal(new ModalBuilder().setCustomId('st:m_order_add').setTitle('Nieuwe bestelling').addComponents(
-          input('customer', 'Klant (naam of @gebruiker)'), input('product', 'Product / dienst'),
-          input('amount', 'Bedrag (optioneel)', TextInputStyle.Short, false, '4,40')));
-        if (key === 'order_status') return i.showModal(new ModalBuilder().setCustomId('st:m_order_status').setTitle('Status wijzigen').addComponents(
-          input('nr', 'Nummer van de bestelling'), input('status', 'Nieuwe status', TextInputStyle.Short, true, 'open / bezig / klaar')));
-        if (key === 'order_del') {
-          if (!isOwner(i.member)) return ownerOnly();
-          return i.showModal(new ModalBuilder().setCustomId('st:m_order_del').setTitle('Bestelling verwijderen').addComponents(
-            input('nr', 'Nummer van de bestelling')));
-        }
+        if (key === 'order_refresh') { await i.deferUpdate(); return i.editReply(await ordersView(i.guild)); }
 
         // To-do
         if (key === 'todo_add') return i.showModal(new ModalBuilder().setCustomId('st:m_todo_add').setTitle('Taak toevoegen').addComponents(
@@ -480,34 +530,6 @@ export default function setupStaff(client) {
           }
           await save();
           return i.update(revenueView(i.member));
-        }
-
-        // Bestellingen
-        if (key === 'm_order_add') {
-          const amtRaw = i.fields.getTextInputValue('amount');
-          let amount = null;
-          if (amtRaw) { amount = parseAmount(amtRaw); if (amount === null) return i.reply({ content: '❌ Ongeldig bedrag.', ephemeral: true }); }
-          const order = { customer: i.fields.getTextInputValue('customer'), product: i.fields.getTextInputValue('product'), amount, status: 'open', by: i.user.id, at: Date.now() };
-          data.orders.push(order);
-          await addLog(i.guild, `📦 <@${i.user.id}> voegde bestelling toe: ${order.product} voor ${order.customer}`);
-          return i.update(ordersView(i.member));
-        }
-        if (key === 'm_order_status' || key === 'm_order_del') {
-          const idx = parseInt(i.fields.getTextInputValue('nr'), 10) - 1;
-          const o = data.orders[idx];
-          if (!o) return i.reply({ content: '❌ Die bestelling bestaat niet.', ephemeral: true });
-          if (key === 'm_order_del') {
-            if (!isOwner(i.member)) return ownerOnly();
-            data.orders.splice(idx, 1);
-            await addLog(i.guild, `🗑️ Bestelling verwijderd: ${o.product} (${o.customer})`);
-          } else {
-            const st = i.fields.getTextInputValue('status').trim().toLowerCase();
-            if (!STATUS[st]) return i.reply({ content: '❌ Kies: open, bezig of klaar.', ephemeral: true });
-            o.status = st;
-            await addLog(i.guild, `🔄 <@${i.user.id}> zette bestelling #${idx + 1} (${o.product}) op ${STATUS[st].label.toLowerCase()}`);
-          }
-          await save();
-          return i.update(ordersView(i.member));
         }
 
         // To-do

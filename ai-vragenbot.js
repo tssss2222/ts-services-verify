@@ -3,6 +3,7 @@ import setupOrders from "./orders.js";
 import setupStats from "./stats.js";
 import setupGiveaway from "./giveaway.js";
 import setupStaff from "./staff.js";
+import setupLevels from './levels.js';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;

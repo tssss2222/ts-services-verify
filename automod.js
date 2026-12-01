@@ -4,7 +4,7 @@
 //
 // De bot heeft rechten nodig: Berichten beheren (verwijderen) en Leden time-outen.
 
-import { getSettings, addLog, isStaff, isOwner, doAction, OWNER_IDS, TICKET_CATEGORY_ID } from './staff.js';
+import { getSettings, addLog, isOwner, doAction, OWNER_IDS, TICKET_CATEGORY_ID } from './staff.js';
 
 const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>]+|discord(?:app)?\.(?:gg|com\/invite)\/[^\s<>]+|\b[a-z0-9-]{2,}\.(?:com|nl|net|org|gg|io|xyz|me|tv|ly|co|be|de|eu|info|shop|store|site|online|app|dev|link|click)\b(?:\/[^\s<>]*)?/gi;
 
@@ -32,7 +32,7 @@ export default function setupAutomod(client) {
     if (!hasBlockedLink(m.content, s.linkWhitelist || [])) return false;
 
     await m.delete().catch(() => {});
-    await note(m.channel, `🔗 <@${m.author.id}>, links zijn hier niet toegestaan.`);
+    await note(m.channel, `🔗 <@${m.author.id}> stuurde een link. Dat mag niet, alleen de eigenaar mag links sturen.`);
     await addLog(m.guild, `🔗 Link van <@${m.author.id}> verwijderd in <#${m.channel.id}>`);
     // telt mee als waarschuwing (en dus ook voor de auto-timeout uit Instellingen)
     await doAction({ guild: m.guild, member: m.guild.members.me, user: client.user }, 'warn', m.author.id, 'Automod: link gestuurd', 0).catch(() => {});
@@ -57,13 +57,22 @@ export default function setupAutomod(client) {
         ? await m.member.timeout(s.antiPingTimeout * 60 * 1000, 'Automod: eigenaar te vaak getagd').then(() => true).catch(() => false)
         : false;
       await note(m.channel, `📵 <@${m.author.id}> heeft de eigenaar te vaak getagd${ok ? ` en kreeg ${s.antiPingTimeout} min timeout` : ''}. Open een ticket als je hulp nodig hebt.`);
-      await addLog(m.guild, `📵 <@${m.author.id}> tagde de eigenaar ${list.length}x in ${s.antiPingWindow}s${ok ? ` → ${s.antiPingTimeout} min timeout` : ''}`);
-    } else if (list.length === s.antiPingMax - 1) {
-      await note(m.channel, `⚠️ <@${m.author.id}>, tag de eigenaar niet te vaak. Open een ticket als je hulp nodig hebt.`);
+      await addLog(m.guild, `📵 <@${m.author.id}> tagde de eigenaar ${list.length}x in ${s.antiPingWindow}s${ok ? ` → ${s.antiPingTimeout} min timeout` : ' (geen timeout mogelijk)'}`);
+      if (!ok) {
+        // geen timeout mogelijk (bijv. Administrator): de eigenaar krijgt een DM zodat hij zelf kan ingrijpen
+        for (const id of OWNER_IDS) {
+          const u = await client.users.fetch(id).catch(() => null);
+          await u?.send(`📵 **${m.author.username}** (<@${m.author.id}>) tagde je ${list.length}x binnen ${s.antiPingWindow}s in <#${m.channel.id}>. Ik kon geen timeout geven (waarschijnlijk Administrator), dus grijp zelf in.`).catch(() => {});
+        }
+      }
+    } else {
+      // bij elke tag een melding
+      await note(m.channel, `📵 <@${m.author.id}>, niet de eigenaar taggen! (${list.length}/${s.antiPingMax}) Open een ticket als je hulp nodig hebt.`);
     }
   }
 
-  const skip = (m) => !m.guild || !m.author || m.author.bot || !m.member || isStaff(m.member) || isOwner(m.member);
+  // Alleen de eigenaar is uitgezonderd. Staff valt er ook onder (links en de eigenaar taggen).
+const skip = (m) => !m.guild || !m.author || m.author.bot || !m.member || isOwner(m.member);
 
   client.on('messageCreate', async (m) => {
     try {

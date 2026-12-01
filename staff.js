@@ -1,13 +1,14 @@
 // staff.js — Staff-paneel voor TS SERVICES (discord.js v14)
-// Gebruik in server.js:  import setupStaff from './staff.js';  en daarna  setupStaff(client);
+// Gebruik in het bestand waar je Discord-client wordt gemaakt (new Client):
+//   import setupStaff from './staff.js';  en daarna  setupStaff(client);
 // Commando: !staff
 //
 // Environment variables (Render):
 //   OWNER_ID                    -> jouw Discord gebruikers-ID (alleen jij mag omzet aanpassen)
 //   STAFF_ROLE_IDS              -> staff-rol ID's, gescheiden door komma's (mogen het paneel openen)
-//   LOG_CHANNEL_ID              -> (optioneel) kanaal voor moderatie-logs
+//   STAFF_LOG_CHANNEL_ID        -> (optioneel) kanaal voor staff-logs
 //   TICKET_CATEGORY_ID          -> (optioneel) categorie waar tickets in staan
-//   UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN -> (optioneel) bewaart data na herstart
+//   UPSTASH_URL / UPSTASH_TOKEN -> dezelfde als in server.js, bewaart data na herstart
 //
 // Intents nodig: Guilds, GuildMembers, GuildMessages, MessageContent
 
@@ -20,10 +21,10 @@ import fs from 'fs';
 const COLOR = 0x00BFFF;
 const OWNER_ID = process.env.OWNER_ID;
 const STAFF_ROLE_IDS = (process.env.STAFF_ROLE_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
-const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID;
+const LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
 const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID;
-const UP_URL = process.env.UPSTASH_REDIS_REST_URL;
-const UP_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
+const UP_URL = process.env.UPSTASH_URL;
+const UP_TOKEN = process.env.UPSTASH_TOKEN;
 const KEY = 'ts:staff';
 const FILE = './staff-data.json';
 
@@ -46,7 +47,7 @@ async function load() {
     if (UP_URL && UP_TOKEN) {
       const r = await fetch(UP_URL, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${UP_TOKEN}` },
+        headers: { Authorization: `Bearer ${UP_TOKEN}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(['GET', KEY]),
       });
       const j = await r.json();
@@ -64,7 +65,7 @@ async function save() {
     if (UP_URL && UP_TOKEN) {
       await fetch(UP_URL, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${UP_TOKEN}` },
+        headers: { Authorization: `Bearer ${UP_TOKEN}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(['SET', KEY, JSON.stringify(data)]),
       });
     } else {

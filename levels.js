@@ -6,6 +6,7 @@
 //   /top          top 10
 //   /rewards      alle beloningen
 //   /coupons      je coupons en codes (alleen jij ziet dit)
+//   !info         uitleg over het level-systeem
 // Staff (prefix -):
 //   -coupon check <code>                      status van een coupon
 //   -coupon use <code>                        markeer als gebruikt (bij het afrekenen)
@@ -221,6 +222,31 @@ function rewardsEmbed(userId) {
     );
 }
 
+function infoEmbed() {
+  const mins = Math.round(COOLDOWN / 1000);
+  return new EmbedBuilder().setColor(COLOR)
+    .setTitle('📈 Level-systeem')
+    .setDescription('Chat in de server, verdien xp en haal levels. Op bepaalde levels krijg je een **beloning**!\n\u200b')
+    .addFields(
+      {
+        name: '✨ Xp verdienen',
+        value: `Elk bericht geeft **${XP_MIN} tot ${XP_MAX} xp**, maximaal 1 keer per ${mins >= 60 ? `${Math.round(mins / 60)} minuut` : `${mins} seconden`}.\nGeen xp voor korte berichten (minder dan ${MIN_LEN} tekens), herhaalde berichten, commando's en berichten in tickets.`,
+      },
+      {
+        name: '🎁 Beloningen',
+        value: REWARDS.map(r => `**Level ${r.level}** • ${label(r)}`).join('\n'),
+      },
+      {
+        name: '🎟️ Hoe gebruik je een beloning?',
+        value: `Zodra je het level haalt, krijg je een **unieke code** in je DM. Open een **ticket** en geef de code door aan het team. Elke code werkt **1 keer**${COUPON_DAYS ? ` en is **${COUPON_DAYS} dagen** geldig` : ''}.`,
+      },
+      {
+        name: '⌨️ Commando\'s',
+        value: '`/rank` • je level en voortgang\n`/top` • de top 10\n`/rewards` • alle beloningen\n`/coupons` • je codes (alleen jij ziet ze)',
+      },
+    );
+}
+
 // ---------- Slash-commando's voor leden ----------
 const SLASH = [
   new SlashCommandBuilder().setName('rank').setDescription('Bekijk je level en xp, of die van een ander lid')
@@ -367,6 +393,11 @@ export default function setupLevels(client) {
       const content = m.content.trim();
       if (!content) return;
       await load();
+
+      // !info: uitleg voor leden
+      if (content.toLowerCase() === '!info') {
+        return m.reply({ embeds: [infoEmbed()], allowedMentions: { parse: [], repliedUser: false } });
+      }
 
       // Commando's van andere modules (!) geven geen xp
       if (content.startsWith('!')) return;

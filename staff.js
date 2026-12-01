@@ -1,5 +1,5 @@
 // staff.js — Staff-paneel voor TS SERVICES (discord.js v14)
-// Gebruik in je hoofdbestand:  require('./staff')(client);
+// Gebruik in server.js:  import setupStaff from './staff.js';  en daarna  setupStaff(client);
 // Commando: !staff
 //
 // Environment variables (Render):
@@ -11,11 +11,11 @@
 //
 // Intents nodig: Guilds, GuildMembers, GuildMessages, MessageContent
 
-const {
+import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder,
   TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
-} = require('discord.js');
-const fs = require('fs');
+} from 'discord.js';
+import fs from 'fs';
 
 const COLOR = 0x00BFFF;
 const OWNER_ID = process.env.OWNER_ID;
@@ -249,7 +249,7 @@ async function doAction(i, action, userId, reason, minutes) {
 }
 
 // ---------- Registratie ----------
-module.exports = (client) => {
+export default function setupStaff(client) {
   client.on('messageCreate', async (m) => {
     if (m.author.bot || !m.guild || m.content.trim().toLowerCase() !== '!staff') return;
     if (!isStaff(m.member)) return;

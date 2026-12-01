@@ -1,11 +1,11 @@
 // levels.js — Level-systeem voor TS SERVICES (discord.js v14)
-// Gebruik (in je index.js):  import setupLevels from './levels.js';  setupLevels(client);
+// Gebruik (in je ai-vragenbot.js):  import setupLevels from './levels.js';  setupLevels(client);
 //
-// Leden: xp per bericht -> levels -> coupons (korting of gratis product).
-//   !rank [@lid]   je level, xp en voortgang
-//   !top           top 10
-//   !rewards       alle beloningen
-//   !coupons       je coupons (komen in je DM)
+// Leden (slash-commando's, worden automatisch aangemaakt als de bot opstart):
+//   /rank [lid]   level, xp en voortgang
+//   /top          top 10
+//   /rewards      alle beloningen
+//   /coupons      je coupons en codes (alleen jij ziet dit)
 // Staff (prefix -):
 //   -coupon check <code>                      status van een coupon
 //   -coupon use <code>                        markeer als gebruikt (bij het afrekenen)
@@ -19,7 +19,7 @@
 //   LEVEL_IGNORE_CHANNEL_IDS    -> kanaal-ID's zonder xp, gescheiden door komma's
 //   UPSTASH_URL / UPSTASH_TOKEN -> bewaart data na herstart (zelfde als staff.js)
 
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import fs from 'fs';
 import { isStaff, isOwner, TICKET_CATEGORY_ID } from './staff.js';
 
@@ -100,7 +100,8 @@ const bar = (cur, max, len = 12) => {
 };
 const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
 const idOf = s => s?.match(/^<@!?(\d+)>$/)?.[1] || (/^\d{15,25}$/.test(s || '') ? s : null);
-const say = (m, text) => m.reply({ embeds: [new EmbedBuilder().setColor(COLOR).setDescription(text)], allowedMentions: { parse: [], repliedUser: false } });
+const msgEmbed = text => new EmbedBuilder().setColor(COLOR).setDescription(text);
+const say = (m, text) => m.reply({ embeds: [msgEmbed(text)], allowedMentions: { parse: [], repliedUser: false } });
 const getUser = id => (data.users[id] ||= { xp: 0, msgs: 0, lastAt: 0, lastMsg: '', coupons: [] });
 const label = c => (c.type === 'discount' ? `${c.percent}% korting` : `Gratis: ${c.item}`);
 const isExpired = c => COUPON_DAYS > 0 && Date.now() - c.at > COUPON_DAYS * 86400000;
@@ -145,13 +146,16 @@ function ranking() {
   return Object.entries(data.users).filter(([, u]) => u.xp > 0).sort((a, b) => b[1].xp - a[1].xp);
 }
 
-async function dmCoupons(user, coupons, titel) {
-  const embed = new EmbedBuilder().setColor(COLOR).setTitle(titel)
+function couponsEmbed(coupons, titel) {
+  return new EmbedBuilder().setColor(COLOR).setTitle(titel)
     .setDescription(
       coupons.map(c => `🎟️ **${label(c)}**\nCode: \`${c.code}\`\nGeldig tot: ${expiresAt(c)}`).join('\n\n') +
       '\n\nOpen een ticket bij **TS SERVICES** en geef de code door aan het team. Elke code werkt maar één keer.'
     );
-  return user.send({ embeds: [embed] }).then(() => true).catch(() => false);
+}
+
+async function dmCoupons(user, coupons, titel) {
+  return user.send({ embeds: [couponsEmbed(coupons, titel)] }).then(() => true).catch(() => false);
 }
 
 async function announce(m, member, from, to, got) {
@@ -161,7 +165,7 @@ async function announce(m, member, from, to, got) {
   let text = `<@${m.author.id}> is nu **level ${to}**! 🎉`;
   if (got.length) {
     text += `\n\n🎁 **Beloning:** ${got.map(label).join(', ')}`;
-    text += dmOk ? '\n📬 Je code staat in je DM.' : '\n⚠️ DM mislukt. Zet je DM\'s aan en gebruik `!coupons`.';
+    text += dmOk ? '\n📬 Je code staat in je DM.' : '\n⚠️ DM mislukt. Bekijk je code met `/coupons`.';
   }
   const embed = new EmbedBuilder().setColor(COLOR)
     .setAuthor({ name: 'Level up!', iconURL: m.author.displayAvatarURL() })
@@ -199,43 +203,55 @@ function rankEmbed(member, pos) {
   return embed;
 }
 
-const USER_COMMANDS = {
-  async rank(m, args) {
-    const id = idOf(args[0]) || m.author.id;
-    const member = await m.guild.members.fetch(id).catch(() => null);
-    if (!member) return say(m, '❌ Lid niet gevonden.');
-    const pos = ranking().findIndex(([uid]) => uid === id) + 1;
-    return m.reply({ embeds: [rankEmbed(member, pos)], allowedMentions: { parse: [], repliedUser: false } });
-  },
+function topEmbed() {
+  const list = ranking().slice(0, 10);
+  const medals = ['🥇', '🥈', '🥉'];
+  return new EmbedBuilder().setColor(COLOR).setTitle('🏆 Top 10')
+    .setDescription(list.length
+      ? list.map(([id, u], n) => `${medals[n] || `**${n + 1}.**`} <@${id}> • level **${levelInfo(u.xp).level}** • ${u.xp} xp`).join('\n')
+      : 'Nog niemand in de ranglijst.');
+}
 
-  async top(m) {
-    const list = ranking().slice(0, 10);
-    const medals = ['🥇', '🥈', '🥉'];
-    const embed = new EmbedBuilder().setColor(COLOR).setTitle('🏆 Top 10')
-      .setDescription(list.length
-        ? list.map(([id, u], n) => `${medals[n] || `**${n + 1}.**`} <@${id}> • level **${levelInfo(u.xp).level}** • ${u.xp} xp`).join('\n')
-        : 'Nog niemand in de ranglijst.');
-    return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
-  },
+function rewardsEmbed(userId) {
+  const lvl = levelInfo(getUser(userId).xp).level;
+  return new EmbedBuilder().setColor(COLOR).setTitle('🎁 Beloningen')
+    .setDescription(
+      REWARDS.map(r => `${lvl >= r.level ? '✅' : '🔒'} **Level ${r.level}** • ${label(r)}`).join('\n') +
+      `\n\nJe krijgt een code in je DM zodra je het level haalt. Je codes zie je altijd met \`/coupons\`. Open daarna een ticket en geef de code door.${COUPON_DAYS ? `\nCoupons zijn ${COUPON_DAYS} dagen geldig.` : ''}`
+    );
+}
 
-  async rewards(m) {
-    const lvl = levelInfo(getUser(m.author.id).xp).level;
-    const embed = new EmbedBuilder().setColor(COLOR).setTitle('🎁 Beloningen')
-      .setDescription(
-        REWARDS.map(r => `${lvl >= r.level ? '✅' : '🔒'} **Level ${r.level}** • ${label(r)}`).join('\n') +
-        `\n\nJe krijgt een code in je DM zodra je het level haalt. Open daarna een ticket en geef de code door.${COUPON_DAYS ? `\nCoupons zijn ${COUPON_DAYS} dagen geldig.` : ''}`
-      );
-    return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
-  },
+// ---------- Slash-commando's voor leden ----------
+const SLASH = [
+  new SlashCommandBuilder().setName('rank').setDescription('Bekijk je level en xp, of die van een ander lid')
+    .addUserOption(o => o.setName('lid').setDescription('Van wie wil je het level zien?')),
+  new SlashCommandBuilder().setName('top').setDescription('De top 10 met de hoogste levels'),
+  new SlashCommandBuilder().setName('rewards').setDescription('Alle beloningen en welke je al hebt gehaald'),
+  new SlashCommandBuilder().setName('coupons').setDescription('Bekijk je coupons en codes (alleen jij ziet dit)'),
+].map(c => c.toJSON());
+const SLASH_NAMES = SLASH.map(c => c.name);
 
-  async coupons(m) {
-    const u = getUser(m.author.id);
-    const list = active(u);
-    if (!list.length) return say(m, '🎟️ Je hebt geen actieve coupons. Blijf chatten om levels te halen!');
-    const ok = await dmCoupons(m.author, list, '🎟️ Jouw coupons');
-    return say(m, ok ? '📬 Ik heb je coupons in je DM gestuurd.' : '❌ Ik kan je geen DM sturen. Zet je DM\'s aan en probeer het opnieuw.');
-  },
-};
+async function handleSlash(i) {
+  if (!i.guild) return i.reply({ embeds: [msgEmbed('❌ Dit werkt alleen in de server.')], ephemeral: true });
+  await load();
+  const noMentions = { parse: [] };
+
+  if (i.commandName === 'rank') {
+    const user = i.options.getUser('lid') || i.user;
+    if (user.bot) return i.reply({ embeds: [msgEmbed('❌ Bots hebben geen level.')], ephemeral: true });
+    const member = await i.guild.members.fetch(user.id).catch(() => null);
+    if (!member) return i.reply({ embeds: [msgEmbed('❌ Lid niet gevonden.')], ephemeral: true });
+    const pos = ranking().findIndex(([uid]) => uid === user.id) + 1;
+    return i.reply({ embeds: [rankEmbed(member, pos)], allowedMentions: noMentions });
+  }
+  if (i.commandName === 'top') return i.reply({ embeds: [topEmbed()], allowedMentions: noMentions });
+  if (i.commandName === 'rewards') return i.reply({ embeds: [rewardsEmbed(i.user.id)] });
+  if (i.commandName === 'coupons') {
+    const list = active(getUser(i.user.id));
+    if (!list.length) return i.reply({ embeds: [msgEmbed('🎟️ Je hebt geen actieve coupons. Blijf chatten om levels te halen!')], ephemeral: true });
+    return i.reply({ embeds: [couponsEmbed(list, '🎟️ Jouw coupons')], ephemeral: true });
+  }
+}
 
 async function staffCommand(m, name, args) {
   // -xp <add|remove|set> <@lid> <aantal>   (eigenaar)
@@ -255,7 +271,7 @@ async function staffCommand(m, name, args) {
       if (got.length) {
         const user = await m.client.users.fetch(id).catch(() => null);
         const ok = user ? await dmCoupons(user, got, '🎁 Je hebt een beloning verdiend!') : false;
-        extra = `\n🎁 ${got.length} beloning(en) uitgedeeld${ok ? '' : ' (DM mislukt, lid kan `!coupons` gebruiken)'}.`;
+        extra = `\n🎁 ${got.length} beloning(en) uitgedeeld${ok ? '' : ' (DM mislukt, lid kan `/coupons` gebruiken)'}.`;
       }
     }
     await save(); dirty = false;
@@ -309,7 +325,7 @@ async function staffCommand(m, name, args) {
       const user = await m.client.users.fetch(id).catch(() => null);
       const ok = user ? await dmCoupons(user, [c], '🎁 Je hebt een coupon gekregen!') : false;
       await save(); dirty = false;
-      return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) gegeven aan <@${id}>.${ok ? '' : ' (DM mislukt, lid kan `!coupons` gebruiken)'}`);
+      return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) gegeven aan <@${id}>.${ok ? '' : ' (DM mislukt, lid kan `/coupons` gebruiken)'}`);
     }
 
     return say(m, '❌ Gebruik: `-coupon <check|use> <code>` of `-coupon give <@lid> ...`');
@@ -325,6 +341,26 @@ export default function setupLevels(client) {
     await save();
   }, 15000);
 
+  // Slash-commando's aanmaken in elke server (instant). Overschrijft geen andere commando's.
+  client.once('clientReady', async () => {
+    for (const guild of client.guilds.cache.values()) {
+      for (const cmd of SLASH) {
+        await guild.commands.create(cmd).catch(e => console.error('[levels] slash-commando maken mislukt:', e.message));
+      }
+    }
+    console.log('[levels] slash-commando\'s klaar: /' + SLASH_NAMES.join(', /'));
+  });
+
+  client.on('interactionCreate', async (i) => {
+    if (!i.isChatInputCommand() || !SLASH_NAMES.includes(i.commandName)) return;
+    try {
+      await handleSlash(i);
+    } catch (e) {
+      console.error('[levels] slash', e);
+      if (!i.replied && !i.deferred) i.reply({ embeds: [msgEmbed('❌ Er ging iets mis.')], ephemeral: true }).catch(() => {});
+    }
+  });
+
   client.on('messageCreate', async (m) => {
     try {
       if (m.author.bot || !m.guild || !m.member) return;
@@ -332,13 +368,8 @@ export default function setupLevels(client) {
       if (!content) return;
       await load();
 
-      // Commando's voor leden (!)
-      if (content.startsWith('!')) {
-        const [cmd, ...args] = content.slice(1).split(/\s+/);
-        const fn = USER_COMMANDS[(cmd || '').toLowerCase()];
-        if (fn) await fn(m, args);
-        return;
-      }
+      // Commando's van andere modules (!) geven geen xp
+      if (content.startsWith('!')) return;
 
       // Staff-commando's (-)
       if (content.startsWith('-')) {

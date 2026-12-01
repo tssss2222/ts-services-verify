@@ -397,16 +397,26 @@ function revenueView(member) {
     nr: String(start + k + 1),
     bedrag: eur(x.amount),
     methode: cut(x.method || '-', 9),
-    item: cut(x.item, 28),
+    item: x.item,
     review: x.review ? '✓' : '',
   }));
   const wNr = Math.max(1, ...rows.map(r => r.nr.length));
   const wBe = Math.max(6, ...rows.map(r => r.bedrag.length));
   const wMe = Math.max(7, ...rows.map(r => r.methode.length));
-  const wIt = Math.max(7, ...rows.map(r => r.item.length));
+  const WRAP = 28;
+  const wrap = (t) => { // breekt lange productnamen netjes af op woorden
+    const out = []; let cur = '';
+    for (const w of String(t).split(/\s+/)) {
+      if (cur && (cur + ' ' + w).length > WRAP) { out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w;
+    }
+    if (cur) out.push(cur);
+    return out.flatMap(l => l.match(new RegExp(`.{1,${WRAP}}`, 'g')) || ['']);
+  };
+  for (const r of rows) r.lines = wrap(r.item);
+  const wIt = Math.max(7, ...rows.flatMap(r => r.lines.map(l => l.length)));
   const line = (nr, be, me, it, rv) => `${nr.padStart(wNr)}  ${be.padStart(wBe)}  ${me.padEnd(wMe)}  ${it.padEnd(wIt)}  ${rv}`.trimEnd();
   const table = rows.length
-    ? '```\n' + [line('#', 'Bedrag', 'Methode', 'Product', '★'), ...rows.map(r => line(r.nr, r.bedrag, r.methode, r.item, r.review))].join('\n') + '\n```'
+    ? '```\n' + [line('#', 'Bedrag', 'Methode', 'Product', '★'), ...rows.flatMap(r => r.lines.map((l, k) => k === 0 ? line(r.nr, r.bedrag, r.methode, l, r.review) : line('', '', '', l, '')))].join('\n') + '\n```'
     : 'Nog geen verkopen.';
   const avg = data.sales.length ? total() / data.sales.length : 0;
   const reviews = data.sales.filter(x => x.review).length;

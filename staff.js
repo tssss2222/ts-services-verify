@@ -1,8 +1,8 @@
-// staff.js — Staff-paneel v2 voor TS SERVICES (discord.js v14)
+// staff.js — Staff-paneel v3 voor TS SERVICES (discord.js v14)
 // Gebruik: import setupStaff from './staff.js';  setupStaff(client);
-// Commando: !staff
+// Commando: !staff  (paneel)  en  -help  (alle staff-commando's)
 //
-// Nieuw in v2: Bestellingen, To-do en Instellingen (welkomstkaart aan/uit + kanaal).
+// v3: uitgebreide Instellingen, staff-commando's met prefix '-' en een Commando's-onderdeel in het menu.
 //
 // Environment variables (Render):
 //   OWNER_ID / OWNER_ID1        -> eigenaar(s): omzet, verwijderen en instellingen
@@ -21,7 +21,8 @@ const COLOR = 0x00BFFF;
 const OWNER_IDS = `${process.env.OWNER_ID || ''},${process.env.OWNER_ID1 || ''}`.split(',').map(s => s.trim()).filter(Boolean);
 // Zelfde staff-rol, bestelkanaal en ticketcategorie als in orders.js (met env als override)
 const STAFF_ROLE_IDS = `${process.env.STAFF_ROLE_IDS || ''},1574053745938014310`.split(',').map(s => s.trim()).filter(Boolean);
-const LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
+const ENV_LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
+const PREFIX = '-'; // prefix voor staff-commando's
 const TICKET_CATEGORY_ID = process.env.TICKET_CATEGORY_ID || '1574183173259005952';
 const ORDERS_CHANNEL_ID = process.env.ORDERS_CHANNEL_ID || '1576724799495868536';
 const UP_URL = process.env.UPSTASH_URL;
@@ -40,7 +41,21 @@ const SEED = {
   warns: {},
   logs: [],
   todos: [],
-  settings: { welcomeEnabled: true, welcomeChannel: '1573473602240512051' },
+  settings: {},
+};
+
+const DEFAULTS = {
+  welcomeEnabled: true,
+  welcomeChannel: '1573473602240512051',
+  welcomeMessage: 'Leuk dat je er bent, {user}!\nJe bent lid **#{count}** van **{server}**.',
+  welcomePing: true,
+  autoRole: '',
+  logChannel: '',
+  dmOnWarn: true,
+  commandsEnabled: true,
+  purgeMax: 100,
+  autoTimeoutWarns: 0,
+  autoTimeoutMinutes: 60,
 };
 let data = null;
 
@@ -51,8 +66,8 @@ function normalize() {
   delete data.orders; // bestellingen komen nu uit het ticketsysteem (orders.js)
   data.todos ||= [];
   data.settings ||= {};
-  if (data.settings.welcomeEnabled === undefined) data.settings.welcomeEnabled = true;
-  data.settings.welcomeChannel ||= '1573473602240512051';
+  for (const [k, v] of Object.entries(DEFAULTS)) if (data.settings[k] === undefined || data.settings[k] === null) data.settings[k] = v;
+  data.settings.welcomeChannel ||= DEFAULTS.welcomeChannel;
 }
 
 async function load() {
@@ -71,6 +86,7 @@ async function load() {
     }
   } catch (e) { console.error('[staff] laden mislukt:', e.message); }
   data = JSON.parse(JSON.stringify(SEED));
+  normalize();
   await save();
 }
 
@@ -101,6 +117,7 @@ const isOwner = m => OWNER_IDS.includes(m.id);
 const isStaff = m => isOwner(m) || m.permissions?.has('Administrator') || m.roles?.cache.some(r => STAFF_ROLE_IDS.includes(r.id));
 const ts = d => `<t:${Math.floor(new Date(d).getTime() / 1000)}:R>`;
 const parseAmount = s => { const n = parseFloat(String(s).replace(',', '.').replace('€', '')); return Number.isFinite(n) && n >= 0 ? n : null; };
+const logChannelId = () => data?.settings?.logChannel || ENV_LOG_CHANNEL_ID;
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 function openTickets(guild) {
@@ -164,8 +181,8 @@ async function addLog(guild, text) {
   data.logs.unshift({ text, at: Date.now() });
   data.logs = data.logs.slice(0, 50);
   await save();
-  if (LOG_CHANNEL_ID) {
-    const ch = guild.channels.cache.get(LOG_CHANNEL_ID);
+  if (logChannelId()) {
+    const ch = guild.channels.cache.get(logChannelId());
     if (ch) ch.send({ embeds: [new EmbedBuilder().setColor(COLOR).setDescription(text).setTimestamp()] }).catch(() => {});
   }
 }
@@ -174,9 +191,10 @@ const backRow = () => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary)
 );
 
-const input = (id, label, style = TextInputStyle.Short, required = true, placeholder) => {
+const input = (id, label, style = TextInputStyle.Short, required = true, placeholder, value) => {
   const t = new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style).setRequired(required);
-  if (placeholder) t.setPlaceholder(placeholder);
+  if (placeholder) t.setPlaceholder(String(placeholder).slice(0, 100));
+  if (value) t.setValue(String(value).slice(0, 1000));
   return new ActionRowBuilder().addComponents(t);
 };
 
@@ -201,7 +219,8 @@ function mainView(guild, member) {
       { name: '📦  Bestellingen', value: 'Live overzicht van bestellingen en voortgang uit het ticketsysteem.' },
       { name: '✅  To-do', value: `Takenlijst voor het team. **${openTodos}** open.` },
       { name: '💰  Opbrengst', value: 'Overzicht van de verkopen. Alleen de eigenaar kan dit aanpassen.' },
-      { name: '⚙️  Instellingen', value: 'Welkomstkaart en configuratie.' },
+      { name: '⌨️  Commando\'s', value: `Alle staff-commando's met prefix \`${PREFIX}\` (purge, lock, warn, ban...).` },
+      { name: '⚙️  Instellingen', value: 'Welkom, moderatie, kanalen en limieten.' },
       { name: '📜  Logs', value: 'De laatste acties van het team.' },
     )
     .setFooter({ text: `${rang} • Alleen zichtbaar voor staff` })
@@ -213,7 +232,8 @@ function mainView(guild, member) {
     { label: 'Bestellingen', value: 'orders', emoji: '📦', description: 'Bestellingen en voortgang (live)' },
     { label: 'To-do', value: 'todo', emoji: '✅', description: 'Takenlijst van het team' },
     { label: 'Opbrengst', value: 'revenue', emoji: '💰', description: 'Verkopen en omzet' },
-    { label: 'Instellingen', value: 'settings', emoji: '⚙️', description: 'Welkomstkaart en configuratie' },
+    { label: "Commando's", value: 'commands', emoji: '⌨️', description: 'Alle staff-commando\'s' },
+    { label: 'Instellingen', value: 'settings', emoji: '⚙️', description: 'Welkom, moderatie, kanalen, limieten' },
     { label: 'Logs', value: 'logs', emoji: '📜', description: 'Laatste staff-acties' },
   );
   return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu)] };
@@ -305,22 +325,55 @@ function todoView() {
 function settingsView(guild, member) {
   const owner = isOwner(member);
   const s = data.settings;
+  const on = v => (v ? '🟢 Aan' : '🔴 Uit');
+  const logCh = logChannelId();
   const embed = new EmbedBuilder().setColor(COLOR).setTitle('⚙️ Instellingen')
+    .setDescription('Pas hier de bot aan. Wijzigingen gelden direct en blijven bewaard.')
     .addFields(
-      { name: 'Welkomstkaart', value: s.welcomeEnabled ? '🟢 Aan' : '🔴 Uit', inline: true },
-      { name: 'Welkomstkanaal', value: `<#${s.welcomeChannel}>`, inline: true },
-      { name: 'Log-kanaal', value: LOG_CHANNEL_ID ? `<#${LOG_CHANNEL_ID}>` : 'Niet ingesteld', inline: true },
-      { name: 'Ticket-categorie', value: TICKET_CATEGORY_ID ? `<#${TICKET_CATEGORY_ID}>` : 'Op naam (ticket...)', inline: true },
-      { name: 'Staff-rollen', value: STAFF_ROLE_IDS.length ? STAFF_ROLE_IDS.map(id => `<@&${id}>`).join(' ') : 'Geen ingesteld', inline: true },
-      { name: 'Data-opslag', value: UP_URL && UP_TOKEN ? 'Upstash' : 'Lokaal bestand', inline: true },
+      {
+        name: '👋 Welkom',
+        value: `Status: ${on(s.welcomeEnabled)}\nKanaal: <#${s.welcomeChannel}>\nPing nieuw lid: ${on(s.welcomePing)}\nAuto-rol: ${s.autoRole ? `<@&${s.autoRole}>` : 'Geen'}`,
+        inline: true,
+      },
+      {
+        name: '🛡️ Moderatie',
+        value: `Commando's (\`${PREFIX}\`): ${on(s.commandsEnabled)}\nDM bij warn: ${on(s.dmOnWarn)}\nAuto-timeout: ${s.autoTimeoutWarns ? `na ${s.autoTimeoutWarns} warns (${s.autoTimeoutMinutes} min)` : '🔴 Uit'}\nMax purge: ${s.purgeMax}`,
+        inline: true,
+      },
+      {
+        name: '📋 Kanalen',
+        value: `Log-kanaal: ${logCh ? `<#${logCh}>` : 'Niet ingesteld'}\nBestellingen: <#${ORDERS_CHANNEL_ID}>\nTicket-categorie: ${TICKET_CATEGORY_ID ? `<#${TICKET_CATEGORY_ID}>` : 'Op naam (ticket...)'}`,
+        inline: true,
+      },
+      { name: '💬 Welkomsttekst', value: cut(s.welcomeMessage, 400) + '\n*Variabelen: {user} {username} {server} {count}*' },
+      {
+        name: '🖥️ Systeem',
+        value: `Staff-rollen: ${STAFF_ROLE_IDS.length ? STAFF_ROLE_IDS.map(id => `<@&${id}>`).join(' ') : 'Geen'}\nOpslag: ${UP_URL && UP_TOKEN ? 'Upstash' : 'Lokaal bestand'}`,
+      },
     )
-    .setFooter({ text: owner ? 'Jij (eigenaar) kunt de welkomstkaart aanpassen' : 'Alleen de eigenaar kan instellingen aanpassen' });
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('st:set_welcome').setLabel(s.welcomeEnabled ? 'Welkom uitzetten' : 'Welkom aanzetten').setEmoji('👋').setStyle(ButtonStyle.Primary).setDisabled(!owner),
-    new ButtonBuilder().setCustomId('st:set_channel').setLabel('Kanaal wijzigen').setEmoji('📣').setStyle(ButtonStyle.Secondary).setDisabled(!owner),
-    new ButtonBuilder().setCustomId('st:home').setLabel('Terug').setEmoji('⬅️').setStyle(ButtonStyle.Secondary),
+    .setFooter({ text: owner ? 'Jij (eigenaar) kunt alles aanpassen' : 'Alleen de eigenaar kan instellingen aanpassen' });
+
+  const btn = (id, label, emoji, style) =>
+    new ButtonBuilder().setCustomId(`st:${id}`).setLabel(label).setEmoji(emoji).setStyle(style).setDisabled(!owner);
+  const tog = (id, label, emoji, v) => btn(id, label, emoji, v ? ButtonStyle.Success : ButtonStyle.Secondary);
+  const row1 = new ActionRowBuilder().addComponents(
+    tog('set_welcome', 'Welkom', '👋', s.welcomeEnabled),
+    tog('set_ping', 'Welkom-ping', '🔔', s.welcomePing),
+    tog('set_dm', 'DM bij warn', '✉️', s.dmOnWarn),
+    tog('set_cmds', "Commando's", '⌨️', s.commandsEnabled),
   );
-  return { embeds: [embed], components: [row] };
+  const row2 = new ActionRowBuilder().addComponents(
+    btn('set_channel', 'Welkomkanaal', '📣', ButtonStyle.Primary),
+    btn('set_msg', 'Welkomtekst', '✏️', ButtonStyle.Primary),
+    btn('set_log', 'Log-kanaal', '📋', ButtonStyle.Primary),
+    btn('set_role', 'Auto-rol', '🏷️', ButtonStyle.Primary),
+    btn('set_limits', 'Limieten', '📏', ButtonStyle.Primary),
+  );
+  return { embeds: [embed], components: [row1, row2, backRow()] };
+}
+
+function commandsView() {
+  return { embeds: [commandsEmbed()], components: [backRow()] };
 }
 
 function revenueView(member) {
@@ -391,9 +444,29 @@ async function doAction(i, action, userId, reason, minutes) {
   if (userId === i.user.id) return '❌ Je kunt dit niet bij jezelf doen.';
   try {
     if (action === 'warn') {
-      (data.warns[userId] ||= []).push({ reason, by: i.user.id, at: Date.now() });
+      const list = (data.warns[userId] ||= []);
+      list.push({ reason, by: i.user.id, at: Date.now() });
       await addLog(i.guild, `⚠️ <@${i.user.id}> waarschuwde <@${userId}>: ${reason}`);
-      return `✅ <@${userId}> is gewaarschuwd.`;
+      let extra = '';
+      if (data.settings.dmOnWarn && target) {
+        await target.send({ embeds: [new EmbedBuilder().setColor(0xFEE75C).setTitle('⚠️ Waarschuwing')
+          .setDescription(`Je hebt een waarschuwing gekregen in **${i.guild.name}**.\n\n**Reden:** ${reason}\n**Totaal:** ${list.length}`)] }).catch(() => {});
+      }
+      const n = data.settings.autoTimeoutWarns;
+      if (n > 0 && list.length % n === 0 && target?.moderatable) {
+        const min = data.settings.autoTimeoutMinutes || 60;
+        const ok = await target.timeout(min * 60 * 1000, `Auto-timeout: ${list.length} warns`).then(() => true).catch(() => false);
+        if (ok) {
+          await addLog(i.guild, `⏳ <@${userId}> kreeg automatisch ${min} min timeout (${list.length} warns)`);
+          extra = `\n⏳ Automatische timeout van ${min} minuten (${list.length} warns).`;
+        }
+      }
+      return `✅ <@${userId}> is gewaarschuwd (totaal ${list.length}).${extra}`;
+    }
+    if (action === 'unban') {
+      await i.guild.bans.remove(userId, reason);
+      await addLog(i.guild, `♻️ <@${i.user.id}> unbande <@${userId}>: ${reason}`);
+      return '✅ Ban opgeheven.';
     }
     if (!target && action !== 'ban') return '❌ Lid niet gevonden.';
     if (action === 'timeout') {
@@ -401,6 +474,12 @@ async function doAction(i, action, userId, reason, minutes) {
       await target.timeout(minutes * 60 * 1000, reason);
       await addLog(i.guild, `⏳ <@${i.user.id}> gaf <@${userId}> ${minutes} min timeout: ${reason}`);
       return `✅ Timeout van ${minutes} minuten gegeven.`;
+    }
+    if (action === 'untimeout') {
+      if (!target.moderatable) return '❌ Ik kan dit lid niet aanpassen.';
+      await target.timeout(null, reason);
+      await addLog(i.guild, `♻️ <@${i.user.id}> haalde de timeout van <@${userId}> af`);
+      return '✅ Timeout opgeheven.';
     }
     if (action === 'kick') {
       if (!target.kickable) return '❌ Ik kan dit lid niet kicken.';
@@ -417,13 +496,193 @@ async function doAction(i, action, userId, reason, minutes) {
   } catch (e) { return `❌ Mislukt: ${e.message}`; }
 }
 
+// ---------- Staff-commando's (prefix -) ----------
+const COMMANDS = [
+  { cat: '🧹 Kanaal', name: 'purge', usage: 'purge <aantal> [@lid]', desc: 'Verwijdert berichten (optioneel alleen van één lid)' },
+  { cat: '🧹 Kanaal', name: 'lock', usage: 'lock [reden]', desc: 'Sluit dit kanaal voor iedereen' },
+  { cat: '🧹 Kanaal', name: 'unlock', usage: 'unlock', desc: 'Opent dit kanaal weer' },
+  { cat: '🧹 Kanaal', name: 'slowmode', usage: 'slowmode <seconden|off>', desc: 'Zet slowmode in dit kanaal' },
+  { cat: '🔨 Moderatie', name: 'warn', usage: 'warn <@lid> [reden]', desc: 'Geeft een waarschuwing' },
+  { cat: '🔨 Moderatie', name: 'warns', usage: 'warns <@lid>', desc: 'Toont de waarschuwingen van een lid', alias: ['warnings'] },
+  { cat: '🔨 Moderatie', name: 'clearwarns', usage: 'clearwarns <@lid>', desc: 'Wist alle waarschuwingen van een lid' },
+  { cat: '🔨 Moderatie', name: 'timeout', usage: 'timeout <@lid> <minuten> [reden]', desc: 'Geeft een timeout', alias: ['mute'] },
+  { cat: '🔨 Moderatie', name: 'untimeout', usage: 'untimeout <@lid>', desc: 'Haalt een timeout weg', alias: ['unmute'] },
+  { cat: '🔨 Moderatie', name: 'kick', usage: 'kick <@lid> [reden]', desc: 'Kickt een lid' },
+  { cat: '🔨 Moderatie', name: 'ban', usage: 'ban <@lid|id> [reden]', desc: 'Bant een lid' },
+  { cat: '🔨 Moderatie', name: 'unban', usage: 'unban <id> [reden]', desc: 'Heft een ban op' },
+  { cat: '👤 Leden', name: 'scope', usage: 'scope <@lid|id>', desc: 'Profiel van een lid met moderatieknoppen', alias: ['userinfo', 'whois'] },
+  { cat: '👤 Leden', name: 'nick', usage: 'nick <@lid> <naam|reset>', desc: 'Verandert de bijnaam van een lid' },
+  { cat: '👤 Leden', name: 'role', usage: 'role <@lid> <@rol>', desc: 'Geeft of haalt een rol (wisselt)' },
+  { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
+  { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
+  { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
+];
+
+function commandsEmbed() {
+  const embed = new EmbedBuilder().setColor(COLOR).setTitle("📖 Staff commando's")
+    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.`);
+  for (const cat of [...new Set(COMMANDS.map(c => c.cat))]) {
+    embed.addFields({
+      name: cat,
+      value: COMMANDS.filter(c => c.cat === cat).map(c => `\`${PREFIX}${c.usage}\`\n└ ${c.desc}`).join('\n'),
+    });
+  }
+  return embed;
+}
+
+const idOf = s => s?.match(/^<@!?(\d+)>$/)?.[1] || (/^\d{15,25}$/.test(s || '') ? s : null);
+const roleIdOf = s => s?.match(/^<@&(\d+)>$/)?.[1] || (/^\d{15,25}$/.test(s || '') ? s : null);
+const say = (m, text) => m.reply({ content: text, allowedMentions: { parse: [], repliedUser: false } });
+const ctxOf = m => ({ guild: m.guild, member: m.member, user: m.author });
+const outranks = (m, target) => isOwner(m.member) || target.roles.highest.position < m.member.roles.highest.position;
+const ephemeralNote = async (ch, text) => { const r = await ch.send({ content: text, allowedMentions: { parse: [] } }).catch(() => null); if (r) setTimeout(() => r.delete().catch(() => {}), 4000); };
+
+const HANDLERS = {
+  async help(m) { return m.reply({ embeds: [commandsEmbed()], allowedMentions: { repliedUser: false } }); },
+  async ping(m, a, d, client) { return say(m, `🏓 ${Math.round(client.ws.ping)} ms`); },
+
+  async purge(m, args, d) {
+    const max = data.settings.purgeMax || 100;
+    const n = parseInt(args[0], 10);
+    if (!n || n < 1 || n > max) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\` (1 t/m ${max})`);
+    const uid = idOf(args[1]);
+    await m.delete().catch(() => {});
+    let count = 0;
+    if (uid) {
+      const msgs = await m.channel.messages.fetch({ limit: 100 });
+      const list = [...msgs.filter(x => x.author.id === uid).values()].slice(0, n);
+      if (list.length) count = (await m.channel.bulkDelete(list, true)).size;
+    } else {
+      count = (await m.channel.bulkDelete(n, true)).size;
+    }
+    await addLog(m.guild, `🧹 <@${m.author.id}> verwijderde ${count} berichten in <#${m.channel.id}>${uid ? ` van <@${uid}>` : ''}`);
+    return ephemeralNote(m.channel, `🧹 ${count} berichten verwijderd.${count < n ? ' (berichten ouder dan 14 dagen kunnen niet verwijderd worden)' : ''}`);
+  },
+  async lock(m, args) {
+    await m.channel.permissionOverwrites.edit(m.guild.roles.everyone, { SendMessages: false });
+    await addLog(m.guild, `🔒 <@${m.author.id}> sloot <#${m.channel.id}>${args.length ? `: ${args.join(' ')}` : ''}`);
+    return m.channel.send(`🔒 Dit kanaal is gesloten.${args.length ? `\n**Reden:** ${args.join(' ')}` : ''}`);
+  },
+  async unlock(m) {
+    await m.channel.permissionOverwrites.edit(m.guild.roles.everyone, { SendMessages: null });
+    await addLog(m.guild, `🔓 <@${m.author.id}> opende <#${m.channel.id}>`);
+    return m.channel.send('🔓 Dit kanaal is weer open.');
+  },
+  async slowmode(m, args, d) {
+    const v = (args[0] || '').toLowerCase();
+    const sec = v === 'off' || v === '0' ? 0 : parseInt(v, 10);
+    if (!Number.isFinite(sec) || sec < 0 || sec > 21600) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\` (0 t/m 21600 seconden)`);
+    await m.channel.setRateLimitPerUser(sec);
+    await addLog(m.guild, `🐌 <@${m.author.id}> zette slowmode in <#${m.channel.id}> op ${sec ? sec + 's' : 'uit'}`);
+    return say(m, sec ? `🐌 Slowmode staat op **${sec}s**.` : '✅ Slowmode staat uit.');
+  },
+
+  async warn(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    return say(m, await doAction(ctxOf(m), 'warn', id, args.slice(1).join(' ') || 'Geen reden', 0));
+  },
+  async warns(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    const list = data.warns[id] || [];
+    const embed = new EmbedBuilder().setColor(COLOR).setTitle('⚠️ Waarschuwingen')
+      .setDescription(list.length
+        ? `<@${id}> heeft **${list.length}** waarschuwing(en):\n\n` + list.slice(-10).map((w, n) => `**${list.length - Math.min(list.length, 10) + n + 1}.** ${cut(w.reason, 120)} • <@${w.by}> • ${ts(w.at)}`).join('\n')
+        : `<@${id}> heeft geen waarschuwingen. ✅`);
+    return m.reply({ embeds: [embed], allowedMentions: { parse: [], repliedUser: false } });
+  },
+  async clearwarns(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    const n = (data.warns[id] || []).length;
+    delete data.warns[id];
+    await addLog(m.guild, `🧽 <@${m.author.id}> wiste ${n} waarschuwingen van <@${id}>`);
+    return say(m, `✅ ${n} waarschuwing(en) van <@${id}> gewist.`);
+  },
+  async timeout(m, args, d) {
+    const id = idOf(args[0]); const min = parseInt(args[1], 10);
+    if (!id || !min || min < 1 || min > 40320) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\` (1 t/m 40320 minuten)`);
+    return say(m, await doAction(ctxOf(m), 'timeout', id, args.slice(2).join(' ') || 'Geen reden', min));
+  },
+  async untimeout(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    return say(m, await doAction(ctxOf(m), 'untimeout', id, 'Opgeheven door staff', 0));
+  },
+  async kick(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    return say(m, await doAction(ctxOf(m), 'kick', id, args.slice(1).join(' ') || 'Geen reden', 0));
+  },
+  async ban(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    return say(m, await doAction(ctxOf(m), 'ban', id, args.slice(1).join(' ') || 'Geen reden', 0));
+  },
+  async unban(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    return say(m, await doAction(ctxOf(m), 'unban', id, args.slice(1).join(' ') || 'Geen reden', 0));
+  },
+
+  async scope(m, args, d) {
+    const id = idOf(args[0]); if (!id) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    const member = await m.guild.members.fetch(id).catch(() => null);
+    if (!member) return say(m, '❌ Dat lid zit niet in de server.');
+    return m.reply({ ...profileView(member), allowedMentions: { parse: [], repliedUser: false } });
+  },
+  async nick(m, args, d) {
+    const id = idOf(args[0]); const name = args.slice(1).join(' ');
+    if (!id || !name) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    const t = await m.guild.members.fetch(id).catch(() => null);
+    if (!t) return say(m, '❌ Lid niet gevonden.');
+    if (!outranks(m, t) && t.id !== m.author.id) return say(m, '❌ Je kunt geen lid met een gelijke of hogere rol aanpassen.');
+    if (!t.manageable) return say(m, '❌ Ik kan de bijnaam van dit lid niet aanpassen.');
+    await t.setNickname(name.toLowerCase() === 'reset' ? null : name.slice(0, 32));
+    await addLog(m.guild, `🏷️ <@${m.author.id}> veranderde de bijnaam van <@${id}>`);
+    return say(m, '✅ Bijnaam aangepast.');
+  },
+  async role(m, args, d) {
+    const id = idOf(args[0]); const rid = roleIdOf(args[1]);
+    if (!id || !rid) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    const t = await m.guild.members.fetch(id).catch(() => null);
+    const role = m.guild.roles.cache.get(rid);
+    if (!t || !role) return say(m, '❌ Lid of rol niet gevonden.');
+    if (!isOwner(m.member) && role.position >= m.member.roles.highest.position) return say(m, '❌ Je kunt geen rol geven die gelijk of hoger is dan je eigen rol.');
+    if (!role.editable) return say(m, '❌ Ik kan deze rol niet beheren (staat hij boven mijn rol?).');
+    const has = t.roles.cache.has(rid);
+    await (has ? t.roles.remove(rid) : t.roles.add(rid));
+    await addLog(m.guild, `🏷️ <@${m.author.id}> ${has ? 'haalde' : 'gaf'} <@&${rid}> ${has ? 'van' : 'aan'} <@${id}>`);
+    return say(m, `✅ ${has ? 'Rol weggehaald van' : 'Rol gegeven aan'} <@${id}>.`);
+  },
+  async say(m, args, d) {
+    const text = m.content.trim().slice(PREFIX.length).replace(/^\S+\s*/, '');
+    if (!text) return say(m, `❌ Gebruik: \`${PREFIX}${d.usage}\``);
+    await m.delete().catch(() => {});
+    return m.channel.send({ content: text.slice(0, 1900), allowedMentions: { parse: [] } });
+  },
+};
+
 // ---------- Registratie ----------
 export default function setupStaff(client) {
   client.on('messageCreate', async (m) => {
-    if (m.author.bot || !m.guild || m.content.trim().toLowerCase() !== '!staff') return;
-    if (!isStaff(m.member)) return;
+    if (m.author.bot || !m.guild || !m.member) return;
+    const content = m.content.trim();
+
+    if (content.toLowerCase() === '!staff') {
+      if (!isStaff(m.member)) return;
+      await load();
+      return m.reply(mainView(m.guild, m.member));
+    }
+
+    if (!content.startsWith(PREFIX)) return;
+    const args = content.slice(PREFIX.length).split(/\s+/);
+    const name = (args.shift() || '').toLowerCase();
+    const def = COMMANDS.find(c => c.name === name || c.alias?.includes(name));
+    if (!def || !isStaff(m.member)) return;
     await load();
-    await m.reply(mainView(m.guild, m.member));
+    if (!data.settings.commandsEnabled && !isOwner(m.member)) return say(m, '⛔ Staff-commando\'s staan uit (Instellingen).');
+    try {
+      await HANDLERS[def.name](m, args, def, client);
+      await save();
+    } catch (e) {
+      console.error('[staff] commando', def.name, e);
+      say(m, `❌ Mislukt: ${e.message}`).catch(() => {});
+    }
   });
 
   client.on('interactionCreate', async (i) => {
@@ -443,6 +702,7 @@ export default function setupStaff(client) {
         if (v === 'orders') { await i.deferUpdate(); return i.editReply(await ordersView(i.guild)); }
         if (v === 'todo') return i.update(todoView());
         if (v === 'revenue') return i.update(revenueView(i.member));
+        if (v === 'commands') return i.update(commandsView());
         if (v === 'settings') return i.update(settingsView(i.guild, i.member));
         if (v === 'logs') return i.update(logsView());
       }
@@ -480,16 +740,33 @@ export default function setupStaff(client) {
         }
 
         // Instellingen (eigenaar)
-        if (key === 'set_welcome') {
+        if (key.startsWith('set_')) {
           if (!isOwner(i.member)) return ownerOnly();
-          data.settings.welcomeEnabled = !data.settings.welcomeEnabled;
-          await addLog(i.guild, `👋 <@${i.user.id}> zette de welkomstkaart ${data.settings.welcomeEnabled ? 'aan' : 'uit'}`);
-          return i.update(settingsView(i.guild, i.member));
-        }
-        if (key === 'set_channel') {
-          if (!isOwner(i.member)) return ownerOnly();
-          return i.showModal(new ModalBuilder().setCustomId('st:m_set_channel').setTitle('Welkomstkanaal').addComponents(
-            input('channel', 'Kanaal-ID', TextInputStyle.Short, true, data.settings.welcomeChannel)));
+          const s = data.settings;
+          const toggles = {
+            set_welcome: ['welcomeEnabled', 'welkomstbericht'],
+            set_ping: ['welcomePing', 'ping bij welkom'],
+            set_dm: ['dmOnWarn', 'DM bij warn'],
+            set_cmds: ['commandsEnabled', "staff-commando's"],
+          };
+          if (toggles[key]) {
+            const [prop, naam] = toggles[key];
+            s[prop] = !s[prop];
+            await addLog(i.guild, `⚙️ <@${i.user.id}> zette ${naam} ${s[prop] ? 'aan' : 'uit'}`);
+            return i.update(settingsView(i.guild, i.member));
+          }
+          if (key === 'set_channel') return i.showModal(new ModalBuilder().setCustomId('st:m_set_channel').setTitle('Welkomstkanaal').addComponents(
+            input('channel', 'Kanaal-ID', TextInputStyle.Short, true, s.welcomeChannel, s.welcomeChannel)));
+          if (key === 'set_msg') return i.showModal(new ModalBuilder().setCustomId('st:m_set_msg').setTitle('Welkomsttekst').addComponents(
+            input('msg', 'Tekst ({user} {username} {server} {count})', TextInputStyle.Paragraph, true, 'Leuk dat je er bent, {user}!', s.welcomeMessage)));
+          if (key === 'set_log') return i.showModal(new ModalBuilder().setCustomId('st:m_set_log').setTitle('Log-kanaal').addComponents(
+            input('channel', 'Kanaal-ID (leeg = standaard/uit)', TextInputStyle.Short, false, '1234567890', s.logChannel)));
+          if (key === 'set_role') return i.showModal(new ModalBuilder().setCustomId('st:m_set_role').setTitle('Auto-rol bij joinen').addComponents(
+            input('role', 'Rol-ID (leeg = uit)', TextInputStyle.Short, false, '1234567890', s.autoRole)));
+          if (key === 'set_limits') return i.showModal(new ModalBuilder().setCustomId('st:m_set_limits').setTitle('Limieten').addComponents(
+            input('purge', 'Max berichten per -purge (1-100)', TextInputStyle.Short, true, '100', s.purgeMax),
+            input('warns', 'Auto-timeout na X warns (0 = uit)', TextInputStyle.Short, true, '3', s.autoTimeoutWarns),
+            input('minutes', 'Duur auto-timeout in minuten', TextInputStyle.Short, true, '60', s.autoTimeoutMinutes)));
         }
 
         if (key === 'member_search') return i.showModal(new ModalBuilder().setCustomId('st:m_member').setTitle('Lid zoeken').addComponents(
@@ -548,14 +825,49 @@ export default function setupStaff(client) {
         }
 
         // Instellingen
-        if (key === 'm_set_channel') {
+        if (key.startsWith('m_set_')) {
           if (!isOwner(i.member)) return ownerOnly();
-          const id = i.fields.getTextInputValue('channel').trim().replace(/[<#>]/g, '');
-          const ch = i.guild.channels.cache.get(id);
-          if (!ch || !ch.isTextBased()) return i.reply({ content: '❌ Dat is geen geldig tekstkanaal in deze server.', ephemeral: true });
-          data.settings.welcomeChannel = id;
-          await addLog(i.guild, `📣 <@${i.user.id}> zette het welkomstkanaal op <#${id}>`);
-          return i.update(settingsView(i.guild, i.member));
+          const s = data.settings;
+          const raw = (id) => (i.fields.getTextInputValue(id) || '').trim().replace(/[<#@&>]/g, '');
+          const bad = (t) => i.reply({ content: `❌ ${t}`, ephemeral: true });
+          if (key === 'm_set_channel' || key === 'm_set_log') {
+            const id = raw('channel');
+            if (!id && key === 'm_set_log') {
+              s.logChannel = '';
+              await addLog(i.guild, `📋 <@${i.user.id}> zette het log-kanaal terug naar standaard`);
+              return i.update(settingsView(i.guild, i.member));
+            }
+            const ch = i.guild.channels.cache.get(id);
+            if (!ch || !ch.isTextBased()) return bad('Dat is geen geldig tekstkanaal in deze server.');
+            if (key === 'm_set_channel') s.welcomeChannel = id; else s.logChannel = id;
+            await addLog(i.guild, `📣 <@${i.user.id}> zette het ${key === 'm_set_channel' ? 'welkomstkanaal' : 'log-kanaal'} op <#${id}>`);
+            return i.update(settingsView(i.guild, i.member));
+          }
+          if (key === 'm_set_msg') {
+            const msg = i.fields.getTextInputValue('msg').trim();
+            if (!msg) return bad('De tekst mag niet leeg zijn.');
+            s.welcomeMessage = msg.slice(0, 1000);
+            await addLog(i.guild, `✏️ <@${i.user.id}> paste de welkomsttekst aan`);
+            return i.update(settingsView(i.guild, i.member));
+          }
+          if (key === 'm_set_role') {
+            const id = raw('role');
+            if (id && !i.guild.roles.cache.has(id)) return bad('Die rol bestaat niet in deze server.');
+            s.autoRole = id;
+            await addLog(i.guild, `🏷️ <@${i.user.id}> zette de auto-rol ${id ? `op <@&${id}>` : 'uit'}`);
+            return i.update(settingsView(i.guild, i.member));
+          }
+          if (key === 'm_set_limits') {
+            const purge = parseInt(i.fields.getTextInputValue('purge'), 10);
+            const warns = parseInt(i.fields.getTextInputValue('warns'), 10);
+            const minutes = parseInt(i.fields.getTextInputValue('minutes'), 10);
+            if (!(purge >= 1 && purge <= 100)) return bad('Purge-limiet: kies 1 t/m 100.');
+            if (!(warns >= 0 && warns <= 20)) return bad('Auto-timeout: kies 0 t/m 20 warns.');
+            if (!(minutes >= 1 && minutes <= 40320)) return bad('Duur: kies 1 t/m 40320 minuten.');
+            Object.assign(s, { purgeMax: purge, autoTimeoutWarns: warns, autoTimeoutMinutes: minutes });
+            await addLog(i.guild, `📏 <@${i.user.id}> paste de limieten aan (purge ${purge}, auto-timeout ${warns ? `na ${warns} warns` : 'uit'})`);
+            return i.update(settingsView(i.guild, i.member));
+          }
         }
 
         // Leden

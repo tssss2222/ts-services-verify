@@ -391,43 +391,23 @@ function commandsView() {
 
 function revenueView(member) {
   const owner = isOwner(member);
-  const MAX = 25;
+  const MAX = 24;
   const start = Math.max(0, data.sales.length - MAX);
-  const rows = data.sales.slice(start).map((x, k) => ({
-    nr: String(start + k + 1),
-    bedrag: eur(x.amount),
-    methode: cut(x.method || '-', 9),
-    item: x.item,
-    review: x.review ? '✓' : '',
-  }));
-  const wNr = Math.max(1, ...rows.map(r => r.nr.length));
-  const wBe = Math.max(6, ...rows.map(r => r.bedrag.length));
-  const wMe = Math.max(7, ...rows.map(r => r.methode.length));
-  const WRAP = 28;
-  const wrap = (t) => { // breekt lange productnamen netjes af op woorden
-    const out = []; let cur = '';
-    for (const w of String(t).split(/\s+/)) {
-      if (cur && (cur + ' ' + w).length > WRAP) { out.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w;
-    }
-    if (cur) out.push(cur);
-    return out.flatMap(l => l.match(new RegExp(`.{1,${WRAP}}`, 'g')) || ['']);
-  };
-  for (const r of rows) r.lines = wrap(r.item);
-  const wIt = Math.max(7, ...rows.flatMap(r => r.lines.map(l => l.length)));
-  const line = (nr, be, me, it, rv) => `${nr.padStart(wNr)}  ${be.padStart(wBe)}  ${me.padEnd(wMe)}  ${it.padEnd(wIt)}  ${rv}`.trimEnd();
-  const table = rows.length
-    ? '```\n' + [line('#', 'Bedrag', 'Methode', 'Product', '★'), ...rows.flatMap(r => r.lines.map((l, k) => k === 0 ? line(r.nr, r.bedrag, r.methode, l, r.review) : line('', '', '', l, '')))].join('\n') + '\n```'
-    : 'Nog geen verkopen.';
   const avg = data.sales.length ? total() / data.sales.length : 0;
   const reviews = data.sales.filter(x => x.review).length;
   const embed = new EmbedBuilder().setColor(COLOR).setTitle('💰 Opbrengst')
-    .setDescription(table + (start ? `\n*Laatste ${MAX} van ${data.sales.length} verkopen getoond.*` : ''))
-    .addFields(
-      { name: '💶 Totaal', value: `**${eur(total())}**`, inline: true },
-      { name: '🛒 Verkopen', value: `**${data.sales.length}**`, inline: true },
-      { name: '📊 Gemiddeld', value: `**${eur(avg)}**`, inline: true },
-    )
-    .setFooter({ text: `★ = review ontvangen (${reviews}/${data.sales.length})  •  ${owner ? 'Jij (eigenaar) kunt bedragen aanpassen' : 'Alleen de eigenaar kan bedragen aanpassen'}` });
+    .setDescription(
+      `# ${eur(total())}\n` +
+      `**${data.sales.length}** verkopen  •  gemiddeld **${eur(avg)}**  •  **${reviews}** reviews\n\u200b`
+    );
+  data.sales.slice(start).forEach((x, k) => {
+    embed.addFields({
+      name: cut(`${start + k + 1}  ·  ${x.item}`, 250),
+      value: `💶 **${eur(x.amount)}**   💳 ${x.method || '-'}${x.review ? '   ⭐ review' : ''}`,
+    });
+  });
+  if (!data.sales.length) embed.addFields({ name: 'Nog geen verkopen', value: 'Voeg een verkoop toe met de knop hieronder.' });
+  embed.setFooter({ text: `${start ? `Laatste ${MAX} van ${data.sales.length} getoond  •  ` : ''}${owner ? 'Jij (eigenaar) kunt bedragen aanpassen' : 'Alleen de eigenaar kan bedragen aanpassen'}` });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('st:sale_add').setLabel('Toevoegen').setEmoji('➕').setStyle(ButtonStyle.Success).setDisabled(!owner),
     new ButtonBuilder().setCustomId('st:sale_edit').setLabel('Bewerken').setEmoji('✏️').setStyle(ButtonStyle.Primary).setDisabled(!owner),

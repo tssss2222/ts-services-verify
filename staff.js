@@ -127,6 +127,15 @@ const parseAmount = s => { const n = parseFloat(String(s).replace(',', '.').repl
 const logChannelId = () => data?.settings?.logChannel || ENV_LOG_CHANNEL_ID;
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
+// Emoji per betaalmethode (opbrengst)
+const METHOD_EMOJI = {
+  tikkie: '<:emoji_5:1574020607492882544>',
+  giveaway: '🎉',
+  giftcard: '<:emoji_4:1574020327913295902>',
+  paypal: '<:emoji_7:1574050707835981936>',
+};
+const methodEmoji = (m) => METHOD_EMOJI[String(m || '').toLowerCase().replace(/[^a-z]/g, '')] || '💳';
+
 function openTickets(guild) {
   return guild.channels.cache.filter(c =>
     c.type === 0 && (TICKET_CATEGORY_ID ? c.parentId === TICKET_CATEGORY_ID : c.name.toLowerCase().startsWith('ticket'))
@@ -403,7 +412,7 @@ function revenueView(member) {
   data.sales.slice(start).forEach((x, k) => {
     embed.addFields({
       name: cut(`${start + k + 1}  ·  ${x.item}`, 250),
-      value: `💶 **${eur(x.amount)}**   💳 ${x.method || '-'}${x.review ? '   ⭐ review' : ''}`,
+      value: `💶 **${eur(x.amount)}**   ${methodEmoji(x.method)} ${x.method || '-'}${x.review ? '   ⭐ review' : ''}`,
     });
   });
   if (!data.sales.length) embed.addFields({ name: 'Nog geen verkopen', value: 'Voeg een verkoop toe met de knop hieronder.' });

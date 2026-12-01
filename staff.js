@@ -109,15 +109,28 @@ const input = (id, label, style = TextInputStyle.Short, required = true, placeho
 };
 
 // ---------- Views ----------
-function mainView(guild) {
-  const embed = new EmbedBuilder().setColor(COLOR).setTitle('TS SERVICES • Staff paneel')
-    .setDescription('Kies hieronder een onderdeel.')
+function mainView(guild, member) {
+  const naam = member?.displayName || 'staff';
+  const rang = member && isOwner(member) ? '👑 Eigenaar' : '🛡️ Staff';
+  const embed = new EmbedBuilder().setColor(COLOR)
+    .setAuthor({ name: 'TS SERVICES', iconURL: guild.iconURL() || undefined })
+    .setTitle('🛠️ Staff paneel')
+    .setThumbnail(guild.iconURL() || null)
+    .setDescription(
+      `Welkom, **${naam}**! 👋\n` +
+      'Hier beheer je alles van **TS SERVICES** op één plek.\n' +
+      'Kies hieronder in het menu waar je mee aan de slag wilt.\n\u200b'
+    )
     .addFields(
-      { name: '👥 Leden', value: String(guild.memberCount), inline: true },
-      { name: '🎫 Open tickets', value: String(openTickets(guild).size), inline: true },
-      { name: '💰 Omzet', value: eur(total()), inline: true },
-    );
-  const menu = new StringSelectMenuBuilder().setCustomId('st:menu').setPlaceholder('Kies een onderdeel...').addOptions(
+      { name: '👥  Leden', value: 'Zoek een lid, bekijk het profiel en waarschuw, geef een timeout, kick of ban.' },
+      { name: '🖥️  Server-info', value: 'Statistieken en status van de server en de bot.' },
+      { name: '🎫  Tickets', value: 'Bekijk welke tickets er open staan.' },
+      { name: '💰  Opbrengst', value: 'Overzicht van de verkopen. Alleen de eigenaar kan dit aanpassen.' },
+      { name: '📜  Logs', value: 'De laatste acties van het team.' },
+    )
+    .setFooter({ text: `${rang} • Alleen zichtbaar voor staff` })
+    .setTimestamp();
+  const menu = new StringSelectMenuBuilder().setCustomId('st:menu').setPlaceholder('📂  Kies een onderdeel...').addOptions(
     { label: 'Leden', value: 'members', emoji: '👥', description: 'Zoeken, waarschuwen, timeout, kick, ban' },
     { label: 'Server-info', value: 'server', emoji: '🖥️', description: 'Statistieken van de server' },
     { label: 'Tickets', value: 'tickets', emoji: '🎫', description: 'Open tickets bekijken' },
@@ -255,7 +268,7 @@ export default function setupStaff(client) {
     if (m.author.bot || !m.guild || m.content.trim().toLowerCase() !== '!staff') return;
     if (!isStaff(m.member)) return;
     await load();
-    await m.reply(mainView(m.guild));
+    await m.reply(mainView(m.guild, m.member));
   });
 
   client.on('interactionCreate', async (i) => {
@@ -277,7 +290,7 @@ export default function setupStaff(client) {
 
       // Knoppen
       if (i.isButton()) {
-        if (key === 'home') return i.update(mainView(i.guild));
+        if (key === 'home') return i.update(mainView(i.guild, i.member));
 
         if (key.startsWith('sale_')) {
           if (!isOwner(i.member)) return i.reply({ content: '❌ Alleen de eigenaar kan dit.', ephemeral: true });

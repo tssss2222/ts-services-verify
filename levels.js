@@ -10,11 +10,11 @@
 // Staff (prefix -):
 //   -coupon check <code>                      status van een coupon
 //   -coupon use <code>                        markeer als gebruikt (bij het afrekenen)
+//   -coupon give <@lid> korting <procent>      handmatig korting geven
+//   -coupon give <@lid> gratis <product>       handmatig iets gratis geven
 // Eigenaar:
 //   -xp add|remove|set <@lid> <aantal>        xp aanpassen
 //   -boost <x> <uren> | -boost uit            xp-boost starten of stoppen (-boost status = staff)
-//   -coupon give <@lid> korting <procent>     handmatig korting geven
-//   -coupon give <@lid> gratis <product>      handmatig iets gratis geven
 //
 // Environment variables (optioneel):
 //   LEVEL_CHANNEL_ID            -> kanaal voor level-up berichten (standaard: 1577436132629676062)
@@ -408,7 +408,7 @@ async function staffCommand(m, name, args) {
     }
 
     if (act === 'give') {
-      if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
+      if (!isStaff(m.member)) return say(m, '❌ Alleen staff kan dit.');
       const id = idOf(args[1]);
       const kind = (args[2] || '').toLowerCase();
       if (!id || !['korting', 'gratis'].includes(kind))

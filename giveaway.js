@@ -35,9 +35,14 @@ const LOG_KLEUR = { start: KLEUR, join: 0x57f287, leave: 0xed4245, einde: 0xfee7
 
 const EENHEID = { m: MINUUT, u: UUR, h: UUR, d: DAG, w: 7 * DAG };
 
+// Ondersteunt losse duren (5h, 90m, 2d) én combinaties (1d12h, 2h30m).
 const parseDuur = (tekst) => {
-  const match = /^(\d+)([muhdw])$/i.exec(tekst ?? "");
-  return match ? Number(match[1]) * EENHEID[match[2].toLowerCase()] : null;
+  if (!tekst || !/^(\d+[muhdw])+$/i.test(tekst)) return null;
+  let totaal = 0;
+  for (const [, getal, eenheid] of tekst.matchAll(/(\d+)([muhdw])/gi)) {
+    totaal += Number(getal) * EENHEID[eenheid.toLowerCase()];
+  }
+  return totaal || null;
 };
 
 const unix = (ms) => Math.floor(ms / 1000);
@@ -148,7 +153,7 @@ const GEBRUIK_TEKST =
   quote(
     `\`${CMD.start} <duur> <winnaars> <prijs>\``,
     `Bijvoorbeeld: \`${CMD.start} 24h 1 Gratis Small Custom Bot\``,
-    "Duur: `30m`, `2h`, `1d` of `1w`"
+    "Duur: `30m`, `5h`, `1d` of `1w` (combineren kan ook, bijv. `1d12h` of `2h30m`)"
   );
 
 /* ============================================================

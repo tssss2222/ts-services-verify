@@ -544,7 +544,7 @@ const COMMANDS = [
   { cat: '🛡️ Automod', name: 'anti', usage: 'anti <link|spam> <aan|uit>', desc: 'Zet anti-link of anti-spam (te vaak taggen) aan of uit. Ook: `anti status`, `anti spam limiet <aantal> <sec> [min]`, `anti whitelist <add|remove|lijst> [domein]`' },
   { cat: '🎚️ Levels', name: 'xp', external: true, usage: 'xp <add|remove|set> <@lid> <aantal>', desc: 'Past de xp van een lid aan (alleen eigenaar)' },
   { cat: '🎚️ Levels', name: 'coupon', external: true, usage: 'coupon <check|use> <code>', desc: 'Controleert een coupon of markeert hem als gebruikt' },
-  { cat: '🎚️ Levels', name: 'coupon-give', external: true, usage: 'coupon give <@lid> <korting <%>|gratis <product>>', desc: 'Geeft handmatig een coupon (alleen eigenaar)' },
+  { cat: '🎚️ Levels', name: 'coupon-give', external: true, usage: 'coupon give <@lid> <korting <%>|gratis <product>>', desc: 'Geeft handmatig een coupon (staff)' },
   { cat: '🎚️ Levels', name: 'boost', external: true, usage: 'boost <x> <uren>', desc: 'Start een xp-boost, bijv. `boost 2 24` (alleen eigenaar). Ook: `boost uit` en `boost status`' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },

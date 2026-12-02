@@ -545,6 +545,7 @@ const COMMANDS = [
   { cat: '🎚️ Levels', name: 'xp', external: true, usage: 'xp <add|remove|set> <@lid> <aantal>', desc: 'Past de xp van een lid aan (alleen eigenaar)' },
   { cat: '🎚️ Levels', name: 'coupon', external: true, usage: 'coupon <check|use> <code>', desc: 'Controleert een coupon of markeert hem als gebruikt' },
   { cat: '🎚️ Levels', name: 'coupon-give', external: true, usage: 'coupon give <@lid> <korting <%>|gratis <product>>', desc: 'Geeft handmatig een coupon (alleen eigenaar)' },
+  { cat: '🎚️ Levels', name: 'boost', external: true, usage: 'boost <x> <uren>', desc: 'Start een xp-boost, bijv. `boost 2 24` (alleen eigenaar). Ook: `boost uit` en `boost status`' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
   { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
@@ -552,7 +553,7 @@ const COMMANDS = [
 
 function commandsEmbed() {
   const embed = new EmbedBuilder().setColor(COLOR).setTitle("📖 Staff commando's")
-    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.\nLeden gebruiken \`/rank\`, \`/top\`, \`/rewards\` en \`/coupons\`.`);
+    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.\nLeden gebruiken \`/rank\`, \`/top\`, \`/rewards\`, \`/coupons\` en \`!info\`.`);
   for (const cat of [...new Set(COMMANDS.map(c => c.cat))]) {
     embed.addFields({
       name: cat,

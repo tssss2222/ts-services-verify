@@ -16,7 +16,7 @@ const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-veri
 const CMD = {
   start: "!giveaway", // !giveaway 24h 1 Gratis Small Custom Bot
   einde: "!gend", //     !gend <berichtId>    (nu beëindigen)
-  reroll: "!reroll", //  !reroll <berichtId>  (nieuwe winnaar kiezen)
+  reroll: "!reroll", //  !reroll <berichtId> [winnaarNummer]  (opnieuw loten, bij meerdere winnaars: welk nummer)
 };
 
 const MAX_WINNAARS = 20;
@@ -314,22 +314,43 @@ export default function setupGiveaway(client) {
     m.delete().catch(() => {});
   }
 
-  // !reroll <berichtId>
+  // !reroll <berichtId> [winnaarNummer]
   async function reroll({ m, args, antwoord }) {
-    const g = state[args[0]];
+    const [berichtId, nummerTekst] = args;
+    const g = state[berichtId];
     if (!g || !g.afgelopen) return antwoord("Geen beëindigde giveaway gevonden met dat bericht-ID.");
+    if (!g.winnaarIds.length) return antwoord("Deze giveaway had geen winnaars om te rerollen.");
+
+    // Bij meerdere winnaars moet je aangeven welke je wilt vervangen.
+    let index = 0;
+    if (g.winnaarIds.length > 1) {
+      const nummer = parseInt(nummerTekst, 10);
+      if (!nummer || nummer < 1 || nummer > g.winnaarIds.length) {
+        const lijst = g.winnaarIds.map((wid, i) => `${i + 1}. <@${wid}>`).join("\n");
+        return antwoord(
+          `Deze giveaway heeft meerdere winnaars:\n${lijst}\n\n` +
+            `Geef aan welke je wilt rerollen: \`${CMD.reroll} ${berichtId} <nummer>\``
+        );
+      }
+      index = nummer - 1;
+    }
 
     const guild = await haalGuild(g.guildId);
+    const oudeWinnaar = g.winnaarIds[index];
     const nieuw = await kiesWinnaars(guild, g.deelnemers, 1, g.winnaarIds);
     if (!nieuw.length) return antwoord("Er zijn geen andere deelnemers meer over.");
 
-    g.winnaarIds.push(...nieuw);
+    g.winnaarIds[index] = nieuw[0];
     bewaar();
-    log("reroll", `🔄 ${link(g, args[0])} reroll door <@${m.author.id}>\n🏆 Nieuwe winnaar: ${mentions(nieuw)}`);
+    log(
+      "reroll",
+      `🔄 ${link(g, berichtId)} reroll door <@${m.author.id}>\n` +
+        `🏆 Winnaar ${index + 1} vervangen: ${mentions([oudeWinnaar])} → ${mentions(nieuw)}`
+    );
     m.delete().catch(() => {});
 
     const melding = winnaarBericht(g.prijs, nieuw, true);
-    const bericht = await haalBericht(g, args[0]);
+    const bericht = await haalBericht(g, berichtId);
 
     if (!bericht) return m.channel.send(melding);
     await bericht.edit({ embeds: [eindEmbed(g, guild)] }).catch(() => {});

@@ -12,6 +12,7 @@
 //   -coupon use <code>                        markeer als gebruikt (bij het afrekenen)
 // Eigenaar:
 //   -xp add|remove|set <@lid> <aantal>        xp aanpassen
+//   -boost <x> <uren> | -boost uit            xp-boost starten of stoppen (-boost status = staff)
 //   -coupon give <@lid> korting <procent>     handmatig korting geven
 //   -coupon give <@lid> gratis <product>      handmatig iets gratis geven
 //
@@ -22,7 +23,7 @@
 
 import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import fs from 'fs';
-import { isStaff, isOwner, TICKET_CATEGORY_ID } from './staff.js';
+import { isStaff, isOwner, TICKET_CATEGORY_ID, addLog, getSettings } from './staff.js';
 
 const COLOR = 0x00BFFF;
 
@@ -31,6 +32,9 @@ const XP_MIN = 15;              // xp per bericht (willekeurig tussen min en max
 const XP_MAX = 25;
 const COOLDOWN = 60 * 1000;     // 1x per minuut xp
 const MIN_LEN = 4;              // minimale lengte van een bericht (zonder links/tags)
+const DAILY_BONUS = 30;         // extra xp bij je eerste bericht van de dag
+const STREAK_STEP = 10;         // extra xp per dag streak
+const STREAK_MAX = 7;           // streak-bonus groeit tot zoveel dagen
 const COUPON_DAYS = 60;         // coupon verloopt na zoveel dagen (0 = nooit)
 
 // Beloningen: type 'discount' = korting in %, type 'free' = gratis product
@@ -109,6 +113,36 @@ const isExpired = c => COUPON_DAYS > 0 && Date.now() - c.at > COUPON_DAYS * 8640
 const expiresAt = c => (COUPON_DAYS > 0 ? `<t:${Math.floor((c.at + COUPON_DAYS * 86400000) / 1000)}:D>` : 'nooit');
 const active = u => u.coupons.filter(c => !c.used && !isExpired(c));
 
+// Datum in Nederland (YYYY-MM-DD) voor de dagelijkse bonus
+const dayStr = (t = Date.now()) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Amsterdam' });
+const prevDay = d => new Date(new Date(d + 'T12:00:00Z').getTime() - 86400000).toISOString().slice(0, 10);
+const streakNow = u => (u.lastDay === dayStr() || u.lastDay === prevDay(dayStr()) ? (u.streak || 0) : 0);
+
+// Xp-boost
+const boostMult = () => (data?.boost && Date.now() < data.boost.until ? data.boost.mult : 1);
+
+// Logs naar het staff-logkanaal en het Logs-onderdeel van !staff
+async function log(guild, text) {
+  try { await getSettings(); await addLog(guild, text); }
+  catch (e) { console.error('[levels] log mislukt:', e.message); }
+}
+
+async function levelChannel(guild, fallback = null) {
+  return (LEVEL_CHANNEL_ID && await guild.channels.fetch(LEVEL_CHANNEL_ID).catch(() => null)) || fallback;
+}
+
+async function endBoost(client, byId = null) {
+  const b = data.boost;
+  if (!b) return;
+  delete data.boost;
+  await save(); dirty = false;
+  const guild = client.guilds.cache.get(b.guildId);
+  if (!guild) return;
+  const ch = await levelChannel(guild);
+  if (ch) await ch.send({ embeds: [msgEmbed(`🚀 De xp-boost **x${b.mult}** is afgelopen. Bedankt voor het chatten!`)] }).catch(() => {});
+  await log(guild, byId ? `🚀 <@${byId}> stopte de xp-boost (x${b.mult})` : `🚀 De xp-boost x${b.mult} is afgelopen`);
+}
+
 function makeCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (;;) {
@@ -160,7 +194,7 @@ async function dmCoupons(user, coupons, titel) {
 }
 
 async function announce(m, member, from, to, got) {
-  const ch = (LEVEL_CHANNEL_ID && await m.guild.channels.fetch(LEVEL_CHANNEL_ID).catch(() => null)) || m.channel;
+  const ch = await levelChannel(m.guild, m.channel);
   let dmOk = true;
   if (got.length) dmOk = await dmCoupons(m.author, got, '🎁 Je hebt een beloning verdiend!');
   let text = `<@${m.author.id}> is nu **level ${to}**! 🎉`;
@@ -201,6 +235,9 @@ function rankEmbed(member, pos) {
       { name: '🎟️ Actieve coupons', value: String(active(u).length), inline: true },
       { name: '🎁 Volgende beloning', value: next ? `Level ${next.level}: ${label(next)}` : 'Alles behaald! 👑', inline: true },
     );
+  const st = streakNow(u);
+  if (st) embed.addFields({ name: '🔥 Streak', value: `${st} ${st === 1 ? 'dag' : 'dagen'}`, inline: true });
+  if (boostMult() > 1) embed.addFields({ name: '🚀 Xp-boost', value: `x${boostMult()} tot <t:${Math.floor(data.boost.until / 1000)}:t>`, inline: true });
   return embed;
 }
 
@@ -239,6 +276,10 @@ function infoEmbed() {
       {
         name: '🎟️ Hoe gebruik je een beloning?',
         value: `Zodra je het level haalt, krijg je een **unieke code** in je DM. Open een **ticket** en geef de code door aan het team. Elke code werkt **1 keer**${COUPON_DAYS ? ` en is **${COUPON_DAYS} dagen** geldig` : ''}.`,
+      },
+      {
+        name: '🔥 Dagelijkse bonus',
+        value: `Je eerste bericht van de dag geeft extra xp: **${DAILY_BONUS} xp**. Chat meerdere dagen achter elkaar en de bonus groeit met **${STREAK_STEP} xp** per dag, tot **${DAILY_BONUS + (STREAK_MAX - 1) * STREAK_STEP} xp** na ${STREAK_MAX} dagen. Mis je een dag, dan begin je weer bij dag 1.\nSoms is er een **xp-boost** (bijvoorbeeld x2), dan krijg je tijdelijk extra xp!`,
       },
       {
         name: '⌨️ Commando\'s',
@@ -301,7 +342,41 @@ async function staffCommand(m, name, args) {
       }
     }
     await save(); dirty = false;
+    await log(m.guild, `🎚️ <@${m.author.id}> paste de xp van <@${id}> aan (${act} ${n}) → ${u.xp} xp, level ${after}`);
     return say(m, `✅ <@${id}> heeft nu **${u.xp}** xp (level ${after}).${extra}`);
+  }
+
+  // -boost <x> <uren> | -boost uit | -boost status
+  if (name === 'boost') {
+    const sub = (args[0] || '').toLowerCase();
+    if (!sub || sub === 'status') {
+      const b = data.boost && Date.now() < data.boost.until ? data.boost : null;
+      return say(m, b
+        ? `🚀 Xp-boost **x${b.mult}** actief tot <t:${Math.floor(b.until / 1000)}:f> (<t:${Math.floor(b.until / 1000)}:R>).`
+        : '🚀 Er is geen xp-boost actief.\nStart er een met `-boost <vermenigvuldiger> <uren>`, bijvoorbeeld `-boost 2 24`.');
+    }
+    if (!isOwner(m.member)) return say(m, '❌ Alleen de eigenaar kan dit.');
+    if (['uit', 'stop', 'off'].includes(sub)) {
+      if (!data.boost) return say(m, 'Er is geen xp-boost actief.');
+      await endBoost(m.client, m.author.id);
+      return say(m, '✅ De xp-boost is gestopt.');
+    }
+    const mult = parseFloat(args[0].replace(',', '.'));
+    const hours = parseFloat((args[1] || '').replace(',', '.'));
+    if (!(mult >= 1.1 && mult <= 10) || !(hours >= 0.25 && hours <= 168))
+      return say(m, '❌ Gebruik: `-boost <1.1 t/m 10> <0.25 t/m 168 uur>`, bijvoorbeeld `-boost 2 24`.');
+    data.boost = { mult, until: Date.now() + hours * 3600000, by: m.author.id, guildId: m.guild.id };
+    await save(); dirty = false;
+    const t = Math.floor(data.boost.until / 1000);
+    const ch = await levelChannel(m.guild, m.channel);
+    if (ch) {
+      await ch.send({
+        embeds: [new EmbedBuilder().setColor(COLOR).setTitle('🚀 Xp-boost gestart!')
+          .setDescription(`Iedereen krijgt nu **x${mult} xp** op elk bericht!\nLoopt tot <t:${t}:f> (<t:${t}:R>).\n\nChat mee en haal sneller je beloningen. 🎁`)],
+      }).catch(() => {});
+    }
+    await log(m.guild, `🚀 <@${m.author.id}> startte een xp-boost x${mult} voor ${hours} uur`);
+    return say(m, `✅ Xp-boost **x${mult}** gestart tot <t:${t}:f>.`);
   }
 
   // -coupon <check|use|give> ...
@@ -318,6 +393,7 @@ async function staffCommand(m, name, args) {
         if (c.used || isExpired(c)) return say(m, `❌ Deze coupon kan niet meer gebruikt worden (${status}).`);
         c.used = true; c.usedBy = m.author.id; c.usedAt = Date.now();
         await save(); dirty = false;
+        await log(m.guild, `🎟️ <@${m.author.id}> gebruikte coupon ${c.code} (${label(c)}) van <@${uid}>`);
         return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) van <@${uid}> is gebruikt.`);
       }
       const embed = new EmbedBuilder().setColor(COLOR).setTitle(`🎟️ ${c.code}`)
@@ -351,6 +427,7 @@ async function staffCommand(m, name, args) {
       const user = await m.client.users.fetch(id).catch(() => null);
       const ok = user ? await dmCoupons(user, [c], '🎁 Je hebt een coupon gekregen!') : false;
       await save(); dirty = false;
+      await log(m.guild, `🎁 <@${m.author.id}> gaf <@${id}> een coupon: ${label(c)} (${c.code})`);
       return say(m, `✅ Coupon \`${c.code}\` (**${label(c)}**) gegeven aan <@${id}>.${ok ? '' : ' (DM mislukt, lid kan `/coupons` gebruiken)'}`);
     }
 
@@ -362,13 +439,14 @@ async function staffCommand(m, name, args) {
 export default function setupLevels(client) {
   // Niet bij elk bericht opslaan, maar om de 15 seconden als er iets veranderd is
   setInterval(async () => {
-    if (!data || !dirty) return;
-    dirty = false;
-    await save();
+    if (!data) return;
+    if (data.boost && Date.now() >= data.boost.until) await endBoost(client);
+    if (dirty) { dirty = false; await save(); }
   }, 15000);
 
   // Slash-commando's aanmaken in elke server (instant). Overschrijft geen andere commando's.
   client.once('clientReady', async () => {
+    await load(); // zodat een lopende boost ook na een herstart netjes eindigt
     for (const guild of client.guilds.cache.values()) {
       for (const cmd of SLASH) {
         await guild.commands.create(cmd).catch(e => console.error('[levels] slash-commando maken mislukt:', e.message));
@@ -406,7 +484,7 @@ export default function setupLevels(client) {
       if (content.startsWith('-')) {
         const [cmd, ...args] = content.slice(1).split(/\s+/);
         const name = (cmd || '').toLowerCase();
-        if ((name === 'xp' || name === 'coupon') && isStaff(m.member)) await staffCommand(m, name, args);
+        if ((name === 'xp' || name === 'coupon' || name === 'boost') && isStaff(m.member)) await staffCommand(m, name, args);
         return;
       }
 
@@ -426,10 +504,30 @@ export default function setupLevels(client) {
       u.lastMsg = clean.toLowerCase();
       u.msgs++;
 
-      const { before, after } = await applyXp(m, m.author.id, u.xp + rand(XP_MIN, XP_MAX));
+      // Dagelijkse bonus + streak (eerste xp-bericht van de dag)
+      const today = dayStr();
+      let bonus = 0, streak = u.streak || 0;
+      if (u.lastDay !== today) {
+        streak = u.lastDay === prevDay(today) ? streak + 1 : 1;
+        u.lastDay = today;
+        u.streak = streak;
+        bonus = DAILY_BONUS + Math.min(streak - 1, STREAK_MAX - 1) * STREAK_STEP;
+      }
+
+      const gain = Math.round(rand(XP_MIN, XP_MAX) * boostMult());
+      const { before, after } = await applyXp(m, m.author.id, u.xp + gain + bonus);
+
+      if (bonus) {
+        m.reply({
+          embeds: [msgEmbed(`🔥 Dagelijkse bonus **+${bonus} xp** • streak: **${streak} ${streak === 1 ? 'dag' : 'dagen'}**`)],
+          allowedMentions: { parse: [], repliedUser: false },
+        }).then(r => setTimeout(() => r.delete().catch(() => {}), 10000)).catch(() => {});
+      }
+
       if (after > before) {
         const got = grantRewards(u, before, after);
         await announce(m, m.member, before, after, got);
+        if (got.length) await log(m.guild, `🎁 <@${m.author.id}> haalde level ${after} en kreeg: ${got.map(c => `${label(c)} (${c.code})`).join(', ')}`);
         await save(); dirty = false;
       }
     } catch (e) {

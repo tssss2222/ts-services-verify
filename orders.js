@@ -23,6 +23,8 @@ const STAFF_ROLE_ID = "1574053745938014310";    // staff-rol: wordt getagd bij b
 const TICKET_CATEGORY = "1574183173259005952";  // categorie waar de tickets in komen
 const BESTEL_COOLDOWN_MS = 2 * 60_000;          // wachttijd tussen twee bestellingen van dezelfde klant
 const PANEL_COMMAND = "!panel";                 // typ dit in een kanaal om het ticketpaneel neer te zetten
+const MAX_MAND = 15;                            // maximaal aantal producten in één winkelmandje
+const MAND_VERLOOP_MS = 60 * 60_000;            // winkelmandje wordt na 1 uur zonder activiteit leeggemaakt
 const BANNER_URL = "https://raw.githubusercontent.com/tssss2222/ts-services-verify/main/ts-services-kerst-banner.gif";                          // makkelijkst: plak hier de link van de banner (zie uitleg), dan werkt het altijd
 const BANNER_BESTAND = "ts-services-kerst-banner.gif"; // alternatief: dit bestand naast orders.js (of in de hoofdmap van de bot)
 
@@ -39,17 +41,88 @@ const CATEGORIES = [
   { key: "overig", naam: "Overig", kort: "Iets anders? Dat kan hier", uitleg: "Voor andere vragen of verzoeken.", emoji: "💬", extraLabel: "Onderwerp (optioneel)", extraHint: "Waar gaat het ongeveer over?" },
 ];
 
-// Diensten in het keuzemenu van Bestellen
-const SERVICES = [
-  { naam: "Small Custom Bot", prijs: "vanaf €5", kort: "Eigen bot met eigen naam en profielfoto", emoji: "🤖" },
-  { naam: "Large Custom Bot", prijs: "vanaf €15", kort: "Uitgebreid, meerdere systemen en automatiseringen", emoji: "🤖" },
-  { naam: "Starter Server", prijs: "vanaf €4", kort: "10-15 rollen en kanalen, basis machtigingen", emoji: "🏗️" },
-  { naam: "Advanced Server", prijs: "vanaf €8,50", kort: "Welkomstbot, moderatiebot en automatisering", emoji: "🏗️" },
-  { naam: "Premium Server", prijs: "vanaf €11,50", kort: "Ticketbot, verificatie en automod", emoji: "🏗️" },
-  { naam: "Ultimate Server", prijs: "vanaf €15", kort: "Alles erop en eraan, inclusief beveiliging", emoji: "🏗️" },
-  { naam: "AI-systeem", prijs: "vanaf €5", kort: "AI in een eigen kanaal van jouw server", emoji: "🧠" },
-  { naam: "Eigen script of systeem", prijs: "op basis van grootte", kort: "Script of systeem op maat voor je bot", emoji: "📜" },
-  { naam: "Overig", prijs: "in overleg", kort: "Iets anders? Vertel ons wat je nodig hebt", emoji: "💬" },
+// ===== WINKEL =====
+// Opbouw: categorie -> product -> (hoeveelheid). Prijzen in CENTEN (€4,00 = 400).
+// - product met "vanaf": vaste "vanaf"-prijs, klant krijgt een prijsopgave (bots, servers)
+// - product met "opties": klant kiest een hoeveelheid met vaste prijs (social media)
+// - product met "prijsTekst": geen prijs, alleen tekst ("in overleg")
+// De naam van een categorie (bijv. "Instagram") komt voor de productnaam te staan: "Instagram Volgers".
+const opt = (aantal, cents) => ({ aantal, cents });
+
+const SHOP = [
+  {
+    naam: "Custom Bots", emoji: "🤖", kort: "Eigen bot op maat",
+    items: [
+      { naam: "Small Custom Bot", kort: "Eigen bot met eigen naam en profielfoto", vanaf: 500 },
+      { naam: "Large Custom Bot", kort: "Uitgebreid, meerdere systemen en automatiseringen", vanaf: 1500 },
+      { naam: "Eigen script of systeem", kort: "Script of systeem op maat voor je bot", prijsTekst: "op basis van grootte", emoji: "📜" },
+    ],
+  },
+  {
+    naam: "Servers", emoji: "🏗️", kort: "Complete Discord-server inrichting",
+    items: [
+      { naam: "Starter Server", kort: "10-15 rollen en kanalen, basis machtigingen", vanaf: 400 },
+      { naam: "Advanced Server", kort: "Welkomstbot, moderatiebot en automatisering", vanaf: 850 },
+      { naam: "Premium Server", kort: "Ticketbot, verificatie en automod", vanaf: 1150 },
+      { naam: "Ultimate Server", kort: "Alles erop en eraan, inclusief beveiliging", vanaf: 1500 },
+    ],
+  },
+  {
+    naam: "AI & Overig", emoji: "🧠", kort: "AI-systeem of iets anders",
+    items: [
+      { naam: "AI-systeem", kort: "AI in een eigen kanaal van jouw server", vanaf: 500, emoji: "🧠" },
+      { naam: "Overig", kort: "Iets anders? Vertel ons wat je nodig hebt", prijsTekst: "in overleg", emoji: "💬" },
+    ],
+  },
+  {
+    // let op: het eerste blok in je lijst had geen naam, ik ging uit van TikTok. Pas de naam aan als dat niet klopt.
+    naam: "TikTok", emoji: "🎵", kort: "Volgers, likes, saves en views",
+    items: [
+      { naam: "Volgers", eenheid: "volgers", opties: [opt(1000, 400), opt(2500, 1000), opt(5000, 2000), opt(10000, 4000)] },
+      { naam: "Volgers Guaranteed", eenheid: "volgers", opties: [opt(1000, 650), opt(2500, 1625), opt(5000, 3250)] },
+      { naam: "Likes", eenheid: "likes", opties: [opt(1000, 350), opt(2500, 875), opt(5000, 1750), opt(10000, 3500)] },
+      { naam: "Saves", eenheid: "saves", opties: [opt(1000, 75), opt(2500, 188), opt(5000, 375), opt(10000, 750)] },
+      { naam: "Views", eenheid: "views", opties: [opt(1000, 25), opt(5000, 125), opt(10000, 250), opt(25000, 625), opt(50000, 1250)] },
+    ],
+  },
+  {
+    naam: "Instagram", emoji: "📸", kort: "Volgers, likes en post views",
+    items: [
+      { naam: "Volgers", eenheid: "volgers", opties: [opt(1000, 250), opt(2500, 625), opt(5000, 1250), opt(10000, 2500)] },
+      { naam: "Likes", eenheid: "likes", opties: [opt(1000, 150), opt(2500, 375), opt(5000, 750), opt(10000, 1500)] },
+      { naam: "Real Volgers", eenheid: "volgers", opties: [opt(1000, 400), opt(2500, 1000), opt(5000, 2000)] },
+      { naam: "Post Views", eenheid: "views", opties: [opt(1000, 25), opt(5000, 125), opt(10000, 250), opt(25000, 625), opt(50000, 1250)] },
+    ],
+  },
+  {
+    naam: "YouTube", emoji: "▶️", kort: "Views, likes en abonnees",
+    items: [
+      { naam: "Views", eenheid: "views", opties: [opt(1000, 275), opt(2500, 688), opt(5000, 1375), opt(10000, 2750)] },
+      { naam: "Likes", eenheid: "likes", opties: [opt(1000, 200), opt(2500, 500), opt(5000, 1000), opt(10000, 2000)] },
+      { naam: "Abonnees", eenheid: "abonnees", opties: [opt(1000, 50), opt(2500, 125), opt(5000, 250), opt(10000, 500)] },
+    ],
+  },
+  {
+    naam: "Twitch", emoji: "🟣", kort: "Volgers",
+    items: [
+      { naam: "Volgers", eenheid: "volgers", opties: [opt(100, 50), opt(250, 90), opt(500, 150), opt(1000, 250), opt(2500, 550), opt(5000, 950)] },
+    ],
+  },
+  {
+    naam: "Discord", emoji: "👥", kort: "Members voor je server",
+    items: [
+      { naam: "Members", eenheid: "members", opties: [opt(100, 130), opt(250, 200), opt(500, 400), opt(1000, 700)] },
+    ],
+  },
+  {
+    // let op: dit laatste blok had alleen een emoji (emoji_32), ik ging uit van Spotify (plays + saves). Pas de naam aan als dat niet klopt.
+    naam: "Spotify", emoji: "🎧", kort: "Volgers, plays en saves",
+    items: [
+      { naam: "Volgers", eenheid: "volgers", opties: [opt(1000, 150), opt(2500, 375), opt(5000, 750), opt(10000, 1500)] },
+      { naam: "Plays", eenheid: "plays", opties: [opt(1000, 150), opt(2500, 375), opt(5000, 750), opt(10000, 1500)] },
+      { naam: "Saves", eenheid: "saves", opties: [opt(1000, 250), opt(2500, 625), opt(5000, 1250), opt(10000, 2500)] },
+    ],
+  },
 ];
 
 // Betaalmethodes (eigen server-emoji's)
@@ -74,8 +147,25 @@ const F_DETAILS = "Details";
 const F_EXTRA = "Extra";
 const F_BEHANDELD = "Behandeld door";
 const F_VOORTGANG = "Voortgang";
+const F_PRODUCTEN = "Producten"; // nieuw: volledige lijst uit het winkelmandje
 
 const cooldowns = new Map(); // userId -> tijdstip laatste bestelling
+const manden = new Map();    // userId -> { items: [...], tijd } (winkelmandjes, alleen in het geheugen)
+
+setInterval(() => {
+  const nu = Date.now();
+  for (const [id, m] of manden) if (nu - m.tijd > MAND_VERLOOP_MS) manden.delete(id);
+}, 10 * 60_000).unref();
+
+const haalMand = (userId) => {
+  let m = manden.get(userId);
+  if (!m) {
+    m = { items: [], tijd: Date.now() };
+    manden.set(userId, m);
+  }
+  m.tijd = Date.now();
+  return m.items;
+};
 
 const isStaff = (i) => Boolean(i.memberPermissions?.has(P.ManageMessages));
 const veld = (embed, naam) => embed?.fields?.find((f) => f.name === naam)?.value;
@@ -93,6 +183,35 @@ const slug = (t) =>
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
+// ----- prijzen en winkelmandje -----
+const eur = (c) => "€" + (c / 100).toFixed(2).replace(".", ",");
+const eurKort = (c) => (c % 100 === 0 ? `€${c / 100}` : eur(c));
+const getal = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+
+const prijsTekst = (it) => {
+  if (it.opties) return `vanaf ${eur(Math.min(...it.opties.map((o) => o.cents)))}`;
+  if (it.vanaf != null) return `vanaf ${eurKort(it.vanaf)}`;
+  return it.prijsTekst || "in overleg";
+};
+
+const regelTekst = (m) => `• **${m.naam}**${m.aantal ? ` · ${getal(m.aantal)}` : ""} — ${m.prijs}`;
+
+const mandSamenvatting = (mand) => {
+  const totaal = mand.reduce((s, m) => s + (m.cents || 0), 0);
+  const indicatief = mand.some((m) => m.indicatief);
+  const regels = mand.map(regelTekst).join("\n");
+  const totaalTekst =
+    totaal <= 0 ? "Totaal: op prijsopgave" : indicatief ? `Totaal vanaf ${eur(totaal)}` : `Totaal: ${eur(totaal)}`;
+  const notitie = indicatief ? `*Voor producten met een "vanaf"-prijs krijg je vooraf een prijsopgave.*` : "";
+  return { regels, totaalTekst, notitie };
+};
+
+// naam van de bestelling voor in de embed/ticket (bij meerdere producten: "Winkelmandje (3 producten)")
+const bestelNaam = (mand) =>
+  mand.length === 1
+    ? `${mand[0].naam}${mand[0].aantal ? ` · ${getal(mand[0].aantal)}` : ""}`
+    : `Winkelmandje (${mand.length} producten)`;
 
 const ticketKnoppen = (behandeld) =>
   new ActionRowBuilder().addComponents(
@@ -183,26 +302,131 @@ const panelEmbed = (metBanner) => {
   return embed;
 };
 
-// ----- bestellen -----
-const bestelMenu = () =>
+// ----- winkel: schermen (alles ephemeral, wordt steeds bijgewerkt) -----
+const winkelEmbed = (i) =>
+  new EmbedBuilder().setColor(KLEUR).setAuthor({ name: "TS SERVICES", iconURL: i.guild?.iconURL() ?? undefined });
+
+const catMenu = () =>
   new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
-      .setCustomId("b_select")
-      .setPlaceholder("Kies de dienst die je wilt bestellen")
+      .setCustomId("s_cat")
+      .setPlaceholder("Kies een categorie")
       .addOptions(
-        SERVICES.map((s, idx) => ({
-          label: s.naam,
+        SHOP.map((c, idx) => ({
+          label: c.naam,
           value: String(idx),
-          description: `${s.prijs} · ${s.kort}`.slice(0, 55),
-          emoji: s.emoji,
+          description: c.kort.slice(0, 100),
+          emoji: c.emoji,
         }))
       )
   );
 
-const betaalMenu = (dienstIdx) =>
+const terugRij = () =>
+  new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("s_back").setLabel("Terug").setEmoji("⬅️").setStyle(ButtonStyle.Secondary)
+  );
+
+const mandKnopLabel = (n) => `Winkelmandje (${n})`;
+
+// scherm 1: categorie kiezen
+const catView = (i) => {
+  const n = manden.get(i.user.id)?.items.length || 0;
+  const embed = winkelEmbed(i)
+    .setTitle("Bestelling plaatsen")
+    .setDescription(
+      `**Kies hieronder een categorie.**\n\n` +
+        `> Kies je product en voeg het toe aan je winkelmandje. Je kunt zoveel producten toevoegen als je wilt.\n` +
+        `> Aan het einde kies je je betaalmethode en plaats je alles in één keer als bestelling.\n` +
+        `> Een teamlid beoordeelt je bestelling, daarna maken we een privéticket voor je aan.\n\n` +
+        `*Producten met "vanaf" krijgen vooraf een prijsopgave op basis van je wensen.*`
+    );
+  const rijen = [catMenu()];
+  if (n) {
+    rijen.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId("c_show").setLabel(mandKnopLabel(n)).setEmoji("🛒").setStyle(ButtonStyle.Primary)
+      )
+    );
+  }
+  return { embeds: [embed], components: rijen };
+};
+
+// scherm 2: product kiezen binnen een categorie
+const itemView = (i, ci) => {
+  const c = SHOP[ci];
+  const embed = winkelEmbed(i)
+    .setTitle(`${c.emoji} ${c.naam}`)
+    .setDescription(
+      `**Kies een product.**\n\n` +
+        c.items.map((it) => `> **${it.naam}** · ${prijsTekst(it)}${it.kort ? `\n> ${it.kort}` : ""}`).join("\n\n")
+    );
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`s_item_${ci}`)
+    .setPlaceholder("Kies een product")
+    .addOptions(
+      c.items.map((it, idx) => ({
+        label: it.naam,
+        value: String(idx),
+        description: `${prijsTekst(it)}${it.kort ? ` · ${it.kort}` : ""}`.slice(0, 100),
+        emoji: it.emoji || c.emoji,
+      }))
+    );
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu), terugRij()] };
+};
+
+// scherm 3: hoeveelheid kiezen (alleen voor producten met opties)
+const optView = (i, ci, ii) => {
+  const c = SHOP[ci];
+  const it = c.items[ii];
+  const embed = winkelEmbed(i)
+    .setTitle(`${c.emoji} ${c.naam} ${it.naam}`)
+    .setDescription(
+      `**Kies een hoeveelheid.**\n\n` + it.opties.map((o) => `> **${getal(o.aantal)}** ${it.eenheid} · ${eur(o.cents)}`).join("\n")
+    );
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`s_opt_${ci}_${ii}`)
+    .setPlaceholder("Kies een hoeveelheid")
+    .addOptions(
+      it.opties.map((o, idx) => ({
+        label: `${getal(o.aantal)} ${it.eenheid}`,
+        value: String(idx),
+        description: eur(o.cents),
+        emoji: it.emoji || c.emoji,
+      }))
+    );
+  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(menu), terugRij()] };
+};
+
+// scherm 4: winkelmandje met knoppen Meer bestellen / Bestellen
+const mandView = (i, melding) => {
+  const mand = haalMand(i.user.id);
+  if (!mand.length) {
+    const embed = winkelEmbed(i)
+      .setTitle("🛒 Winkelmandje")
+      .setDescription(`${melding ? `${melding}\n\n` : ""}Je winkelmandje is leeg.\n\n*Kies hieronder een categorie om te beginnen.*`);
+    return { embeds: [embed], components: [catMenu()] };
+  }
+  const s = mandSamenvatting(mand);
+  const embed = winkelEmbed(i)
+    .setTitle("🛒 Jouw winkelmandje")
+    .setDescription(
+      (melding ? `${melding}\n\n` : "") +
+        `${s.regels}\n\n**${s.totaalTekst}**\n${s.notitie ? `${s.notitie}\n` : ""}\n` +
+        `*Wil je nog iets toevoegen? Kies **Meer bestellen**. Klaar? Kies **Bestellen**.*`
+    );
+  const rij = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("c_more").setLabel("Meer bestellen").setEmoji("➕").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("c_checkout").setLabel("Bestellen").setEmoji("✅").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("c_undo").setLabel("Laatste weghalen").setEmoji("↩️").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("c_clear").setLabel("Leegmaken").setEmoji("🗑️").setStyle(ButtonStyle.Danger)
+  );
+  return { embeds: [embed], components: [rij] };
+};
+
+const betaalMenu = () =>
   new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
-      .setCustomId(`b_pay_${dienstIdx}`)
+      .setCustomId("c_pay")
       .setPlaceholder("Kies je betaalmethode")
       .addOptions(
         PAYMENTS.map((p) => ({
@@ -212,6 +436,56 @@ const betaalMenu = (dienstIdx) =>
         }))
       )
   );
+
+// scherm 5: betaalmethode kiezen (laatste stap voor de bestelling)
+const betaalView = (i) => {
+  const mand = haalMand(i.user.id);
+  if (!mand.length) return mandView(i);
+  const s = mandSamenvatting(mand);
+  const embed = winkelEmbed(i)
+    .setTitle("Kies je betaalmethode")
+    .setDescription(
+      `**Jouw bestelling**\n${s.regels}\n\n**${s.totaalTekst}**\n${s.notitie ? `${s.notitie}\n` : ""}\n` +
+        `**Hoe wil je betalen?**\n` +
+        PAYMENTS.map((p) => `> ${betaalTekst(p)}`).join("\n") +
+        `\n\n*Na je keuze vul je kort in wat je precies wilt, daarna plaatsen we je bestelling.*`
+    );
+  const terug = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("c_show").setLabel("Terug naar winkelmandje").setEmoji("⬅️").setStyle(ButtonStyle.Secondary)
+  );
+  return { embeds: [embed], components: [betaalMenu(), terug] };
+};
+
+// product aan het mandje toevoegen
+const voegToe = (i, ci, ii, oi) => {
+  const c = SHOP[ci];
+  const it = c?.items[ii];
+  if (!it) return i.reply({ content: "Dit product bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+
+  const mand = haalMand(i.user.id);
+  if (mand.length >= MAX_MAND) {
+    return i.update(mandView(i, `⚠️ Je winkelmandje zit vol (maximaal ${MAX_MAND} producten). Plaats eerst je bestelling.`));
+  }
+
+  let m;
+  if (it.opties) {
+    const o = it.opties[oi];
+    if (!o) return i.reply({ content: "Deze hoeveelheid bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+    m = { naam: `${c.naam} ${it.naam}`, aantal: o.aantal, cents: o.cents, prijs: eur(o.cents), indicatief: false };
+  } else {
+    m = { naam: it.naam, aantal: null, cents: it.vanaf ?? null, prijs: prijsTekst(it), indicatief: true };
+  }
+  mand.push(m);
+  return i.update(mandView(i, `✅ **${m.naam}${m.aantal ? ` · ${getal(m.aantal)}` : ""}** is toegevoegd.`));
+};
+
+// na een gekozen product: eerst hoeveelheid vragen of direct toevoegen
+const kiesItem = (i, ci, ii) => {
+  const it = SHOP[ci]?.items[ii];
+  if (!it) return i.reply({ content: "Dit product bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+  if (it.opties) return i.update(optView(i, ci, ii));
+  return voegToe(i, ci, ii, null);
+};
 
 async function maakTranscript(channel) {
   const alle = [];
@@ -265,7 +539,7 @@ export default function setupOrders(client) {
   });
 
   // ===== Ticket aanmaken (gedeeld door bestellingen en andere categorieën) =====
-  async function maakTicket({ guild, user, basisRechten, dienst, details, extra, betaald, ref, bestelling }) {
+  async function maakTicket({ guild, user, basisRechten, dienst, details, extra, betaald, ref, bestelling, producten }) {
     const userId = user.id;
     const rechten = basisRechten
       .filter((o) => ![guild.id, userId, client.user.id, STAFF_ROLE_ID].includes(o.id))
@@ -308,6 +582,7 @@ export default function setupOrders(client) {
         ...(betaald ? [{ name: F_BETAALD, value: betaald, inline: true }] : []),
         ...(ref ? [{ name: F_REF, value: `#${ref}`, inline: true }] : []),
         ...(bestelling ? [{ name: F_VOORTGANG, value: voortgangTekst(0) }] : []),
+        ...(producten ? [{ name: F_PRODUCTEN, value: producten }] : []),
         { name: F_DETAILS, value: details || "-" },
         ...(extra ? [{ name: F_EXTRA, value: extra }] : [])
       )
@@ -340,6 +615,7 @@ export default function setupOrders(client) {
 
       const dienst = veld(order, F_DIENST) || "-";
       const ref = refUit(order);
+      const producten = veld(order, F_PRODUCTEN);
       const channel = await maakTicket({
         guild: i.guild,
         user,
@@ -350,6 +626,7 @@ export default function setupOrders(client) {
         betaald: veld(order, F_BETAALD),
         ref,
         bestelling: true,
+        producten,
       });
 
       const bijgewerkt = EmbedBuilder.from(order)
@@ -362,6 +639,7 @@ export default function setupOrders(client) {
         .setTitle("Bestelling geaccepteerd")
         .setDescription(
           `Goed nieuws, je bestelling voor **${dienst}** is geaccepteerd.\n\n` +
+            (producten ? `${producten}\n\n` : "") +
             `> Er is een ticket voor je aangemaakt: ${channel}\n` +
             `> Een teamlid neemt daar zo contact met je op.\n` +
             (ref ? `> **Bestelnummer:** #${ref}\n` : "") +
@@ -483,19 +761,9 @@ export default function setupOrders(client) {
           return reset();
         }
 
-        // Bestellen: eerst de dienst kiezen
+        // Bestellen: winkel openen (categorie -> product -> hoeveelheid -> winkelmandje)
         if (c.key === "bestellen") {
-          const embed = new EmbedBuilder()
-            .setColor(KLEUR)
-            .setAuthor({ name: "TS SERVICES", iconURL: i.guild.iconURL() ?? undefined })
-            .setTitle("Bestelling plaatsen")
-            .setDescription(
-              `**Kies hieronder de dienst die je wilt bestellen.**\n\n` +
-                `> Na je keuze kies je je betaalmethode en vul je kort in wat je precies wilt.\n` +
-                `> Een teamlid beoordeelt je bestelling, daarna maken we een privéticket voor je aan.\n\n` +
-                `*Alle prijzen zijn "vanaf". Je krijgt vooraf een prijsopgave op basis van je wensen. Je hebt 15 minuten om je keuze te maken.*`
-            );
-          await i.reply({ embeds: [embed], components: [bestelMenu()], ephemeral: true });
+          await i.reply({ ...catView(i), ephemeral: true });
           return reset();
         }
 
@@ -561,38 +829,40 @@ export default function setupOrders(client) {
         return i.editReply({ embeds: [bevestiging] });
       }
 
-      // ===== Bestellen: dienst gekozen, betaalmethode kiezen =====
-      if (i.isStringSelectMenu() && i.customId === "b_select") {
-        const s = SERVICES[parseInt(i.values[0], 10)];
-        if (!s) return i.reply({ content: "Deze dienst bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+      // ===== Winkel: categorie gekozen =====
+      if (i.isStringSelectMenu() && i.customId === "s_cat") {
+        const ci = parseInt(i.values[0], 10);
+        if (!SHOP[ci]) return i.reply({ content: "Deze categorie bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+        // categorie met maar één product (Twitch, Discord): direct door naar de hoeveelheid
+        if (SHOP[ci].items.length === 1) return kiesItem(i, ci, 0);
+        return i.update(itemView(i, ci));
+      }
 
-        const embed = new EmbedBuilder()
-          .setColor(KLEUR)
-          .setAuthor({ name: "TS SERVICES", iconURL: i.guild?.iconURL() ?? undefined })
-          .setTitle("Kies je betaalmethode")
-          .setDescription(
-            `Je hebt gekozen voor **${s.naam}** (${s.prijs}).\n\n` +
-              `**Hoe wil je betalen?**\n` +
-              PAYMENTS.map((p) => `> ${betaalTekst(p)}`).join("\n") +
-              `\n\n*Na je keuze vul je kort in wat je precies wilt.*`
-          );
-        return i.update({ embeds: [embed], components: [betaalMenu(i.values[0])] });
+      // ===== Winkel: product gekozen =====
+      if (i.isStringSelectMenu() && i.customId.startsWith("s_item_")) {
+        const ci = parseInt(i.customId.split("_")[2], 10);
+        return kiesItem(i, ci, parseInt(i.values[0], 10));
+      }
+
+      // ===== Winkel: hoeveelheid gekozen =====
+      if (i.isStringSelectMenu() && i.customId.startsWith("s_opt_")) {
+        const [, , ci, ii] = i.customId.split("_");
+        return voegToe(i, parseInt(ci, 10), parseInt(ii, 10), parseInt(i.values[0], 10));
       }
 
       // ===== Betaalmethode gekozen: formulier openen =====
-      if (i.isStringSelectMenu() && i.customId.startsWith("b_pay_")) {
-        const idx = i.customId.split("_")[2];
-        const s = SERVICES[parseInt(idx, 10)];
+      if (i.isStringSelectMenu() && i.customId === "c_pay") {
         const p = PAYMENTS.find((x) => x.key === i.values[0]);
-        if (!s || !p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
+        if (!p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
+        if (!haalMand(i.user.id).length) return i.update(mandView(i));
 
-        const modal = new ModalBuilder().setCustomId(`b_modal_${idx}_${p.key}`).setTitle("Bestelling plaatsen");
+        const modal = new ModalBuilder().setCustomId(`c_modal_${p.key}`).setTitle("Bestelling plaatsen");
         modal.addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId("details")
-              .setLabel(`Wat wil je precies? (${s.naam})`.slice(0, 45))
-              .setPlaceholder("Beschrijf je wensen, gewenste functies, stijl of voorbeelden")
+              .setLabel("Wat wil je precies?")
+              .setPlaceholder("Beschrijf je wensen. Bij social media: link of gebruikersnaam per product")
               .setStyle(TextInputStyle.Paragraph)
               .setMinLength(10)
               .setMaxLength(1000)
@@ -612,11 +882,14 @@ export default function setupOrders(client) {
       }
 
       // ===== Formulier ingediend: bestelling plaatsen =====
-      if (i.isModalSubmit() && i.customId.startsWith("b_modal_")) {
-        const delen = i.customId.split("_");
-        const s = SERVICES[parseInt(delen[2], 10)];
-        const p = PAYMENTS.find((x) => x.key === delen[3]);
-        if (!s || !p) return i.reply({ content: "Deze dienst bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+      if (i.isModalSubmit() && i.customId.startsWith("c_modal_")) {
+        const p = PAYMENTS.find((x) => x.key === i.customId.slice("c_modal_".length));
+        if (!p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
+
+        const mand = [...haalMand(i.user.id)];
+        if (!mand.length) {
+          return i.reply({ content: "Je winkelmandje is leeg of verlopen, begin opnieuw via het paneel.", ephemeral: true });
+        }
 
         const wacht = BESTEL_COOLDOWN_MS - (Date.now() - (cooldowns.get(i.user.id) || 0));
         if (wacht > 0) {
@@ -629,21 +902,24 @@ export default function setupOrders(client) {
         const details = i.fields.getTextInputValue("details").trim();
         const extra = i.fields.getTextInputValue("extra")?.trim();
         const ref = maakRef();
+        const s = mandSamenvatting(mand);
+        const dienst = bestelNaam(mand);
 
         const embed = new EmbedBuilder()
           .setColor(KLEUR)
           .setAuthor({ name: i.user.username, iconURL: i.user.displayAvatarURL() })
           .setTitle("🛒 Nieuwe bestelling")
           .setDescription(
-            `**${s.naam}** is besteld door <@${i.user.id}>.\n` +
+            `**${dienst}** is besteld door <@${i.user.id}>.\n` +
               `*Accepteer om automatisch een ticket aan te maken, of wijs af met een reden.*`
           )
           .addFields(
             { name: F_KLANT, value: `<@${i.user.id}>`, inline: true },
-            { name: F_DIENST, value: s.naam, inline: true },
-            { name: F_PRIJS, value: s.prijs, inline: true },
+            { name: F_DIENST, value: dienst.slice(0, 1024), inline: true },
+            { name: F_PRIJS, value: s.totaalTekst.replace(/^Totaal:? ?/, "") || "op prijsopgave", inline: true },
             { name: F_BETAALD, value: betaalTekst(p), inline: true },
             { name: F_REF, value: `#${ref}`, inline: true },
+            { name: F_PRODUCTEN, value: s.regels.slice(0, 1024) },
             { name: F_DETAILS, value: quote(details) },
             ...(extra ? [{ name: F_EXTRA, value: quote(extra) }] : [])
           )
@@ -660,19 +936,20 @@ export default function setupOrders(client) {
           allowedMentions: { roles: STAFF_ROLE_ID ? [STAFF_ROLE_ID] : [], users: [] },
         });
         cooldowns.set(i.user.id, Date.now());
+        manden.delete(i.user.id); // mandje leeg na het plaatsen
 
         const bevestiging = new EmbedBuilder()
           .setColor(KLEUR)
           .setTitle("Bestelling doorgegeven")
           .setDescription(
             `Bedankt, we hebben je bestelling ontvangen.\n\n` +
-              `> **Dienst:** ${s.naam}\n` +
-              `> **Indicatie:** ${s.prijs}\n` +
+              `${s.regels}\n\n` +
+              `> **${s.totaalTekst}**\n` +
               `> **Betaalmethode:** ${betaalTekst(p)}\n` +
               `> **Bestelnummer:** #${ref}\n\n` +
               `*Zodra een teamlid je bestelling accepteert, maken we een ticket voor je aan en krijg je een bericht (DM) van ons. Zorg dat je privéberichten van serverleden aan hebt staan.*`
           );
-        // het keuzemenu vervangen door de bevestiging
+        // het winkelscherm vervangen door de bevestiging
         if (i.isFromMessage()) return i.update({ embeds: [bevestiging], components: [] });
         return i.reply({ embeds: [bevestiging], ephemeral: true });
       }
@@ -725,6 +1002,23 @@ export default function setupOrders(client) {
       // ===== Knoppen =====
       if (i.isButton()) {
         const id = i.customId;
+
+        // winkel: terug / meer bestellen / mandje / bestellen
+        if (id === "s_back" || id === "c_more") return i.update(catView(i));
+        if (id === "c_show") return i.update(mandView(i));
+        if (id === "c_undo") {
+          const mand = haalMand(i.user.id);
+          const weg = mand.pop();
+          return i.update(mandView(i, weg ? `↩️ **${weg.naam}${weg.aantal ? ` · ${getal(weg.aantal)}` : ""}** is weggehaald.` : undefined));
+        }
+        if (id === "c_clear") {
+          manden.delete(i.user.id);
+          return i.update(mandView(i, "🗑️ Je winkelmandje is leeggemaakt."));
+        }
+        if (id === "c_checkout") {
+          if (!haalMand(i.user.id).length) return i.update(mandView(i));
+          return i.update(betaalView(i));
+        }
 
         // bestelling accepteren / afwijzen (staff)
         if (id.startsWith("o_accept_") || id.startsWith("o_decline_")) {

@@ -671,11 +671,19 @@ app.get("/callback", async (req, res) => {
     const memberUrl = `${API}/guilds/${GUILD_ID}/members/${user.id}`;
     const botHeaders = { Authorization: `Bot ${BOT_TOKEN}` };
 
-    await check(await fetch(memberUrl, {
-      method: "PUT",
-      headers: { ...botHeaders, "Content-Type": "application/json" },
-      body: JSON.stringify({ access_token }),
-    }), "Gebruiker toevoegen");
+    const bestaand = await fetch(memberUrl, { headers: botHeaders });
+    if (!bestaand.ok) {
+      const addResp = await fetch(memberUrl, {
+        method: "PUT",
+        headers: { ...botHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ access_token }),
+      });
+      if (!addResp.ok) {
+        const f = await leesFout(addResp);
+        console.error(`Toevoegen user=${user.id} status=${addResp.status} code=${f.code ?? "-"} detail=${f.detail} scope=${tokenData.scope}`);
+        throw new DiscordFout("Gebruiker toevoegen", addResp.status, f.code, f.fout, f.detail);
+      }
+    }
 
     for (const rol of ROLLEN_ERBIJ) {
       await check(await fetch(`${memberUrl}/roles/${rol}`, { method: "PUT", headers: botHeaders }), "Rol geven");

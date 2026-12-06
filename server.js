@@ -677,8 +677,10 @@ app.get("/callback", async (req, res) => {
       body: JSON.stringify({ access_token }),
     }), "Gebruiker toevoegen");
 
-    await check(await fetch(`${memberUrl}/roles/${NIEUWE_ROL}`, { method: "PUT", headers: botHeaders }), "Nieuwe rol geven");
-    await check(await fetch(`${memberUrl}/roles/${OUDE_ROL}`, { method: "DELETE", headers: botHeaders }), "Oude rol weghalen");
+    for (const rol of ROLLEN_ERBIJ) {
+      await check(await fetch(`${memberUrl}/roles/${rol}`, { method: "PUT", headers: botHeaders }), "Rol geven");
+    }
+    await check(await fetch(`${memberUrl}/roles/${ROL_WEG}`, { method: "DELETE", headers: botHeaders }), "Rol weghalen");
 
     await bewaarTokens(user.id, tokenData);
     await logVerificatie(user);
@@ -722,5 +724,11 @@ app.get("/callback", async (req, res) => {
     }));
   }
 });
+
+// Controle: horen BOT_TOKEN en CLIENT_ID bij dezelfde applicatie?
+fetch(`${API}/oauth2/applications/@me`, { headers: { Authorization: `Bot ${BOT_TOKEN}` } })
+  .then((r) => r.json())
+  .then((a) => console.log(`Bot-app: ${a.id} | CLIENT_ID: ${CLIENT_ID} | gelijk: ${a.id === CLIENT_ID}`))
+  .catch((e) => console.error("App-check mislukt:", e.message));
 
 app.listen(process.env.PORT || 3000);

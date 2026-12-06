@@ -3,9 +3,12 @@ import express from "express";
 
 const app = express();
 const {
-  CLIENT_ID, CLIENT_SECRET, BOT_TOKEN, GUILD_ID, REDIRECT_URI, LOG_CHANNEL_ID,
-  UPSTASH_URL, UPSTASH_TOKEN, ADMIN_KEY, NEW_GUILD_ID, NEW_ROLE_ID,
+  CLIENT_ID, CLIENT_SECRET, BOT_TOKEN, GUILD_ID, REDIRECT_URI,
+  UPSTASH_URL, UPSTASH_TOKEN, ADMIN_KEY, NEW_ROLE_ID,
 } = process.env;
+
+// Vaste server-ID voor de pull (losgekoppeld van NEW_GUILD_ID in Render, zodat dit altijd klopt)
+const NEW_GUILD_ID = "1465101756932558965";
 
 const ROLLEN_ERBIJ = ["1573104279839838372", "1573104273145724980"];
 const ROL_WEG = "1573138403610857513";
@@ -188,42 +191,7 @@ async function bewaarTokens(userId, t) {
   }
 }
 
-/* ---------- Logs ---------- */
-
-async function stuurBericht(body) {
-  if (!LOG_CHANNEL_ID) return;
-  try {
-    const resp = await fetch(`${API}/channels/${LOG_CHANNEL_ID}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bot ${BOT_TOKEN}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!resp.ok) console.error(`Log mislukt: ${resp.status}`);
-  } catch (e) {
-    console.error("Log mislukt:", e.message);
-  }
-}
-
-async function logVerificatie(user) {
-  const avatar = user.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`
-    : "https://cdn.discordapp.com/embed/avatars/0.png";
-  await stuurBericht({
-    embeds: [{
-      title: "✅ Nieuwe verificatie",
-      color: 0x00bfff,
-      thumbnail: { url: avatar },
-      fields: [
-        { name: "Gebruiker", value: `<@${user.id}> (${user.username})`, inline: true },
-        { name: "ID", value: user.id, inline: true },
-      ],
-      timestamp: new Date().toISOString(),
-      footer: { text: SERVER_NAAM },
-    }],
-  });
-}
-
-/* ---------- Statistieken voor het dashboard ---------- */
+/* ---------- Statistieken voor het dashboard (geen Discord-logkanaal meer) ---------- */
 
 async function registreer(user) {
   if (!UPSTASH_URL || !UPSTASH_TOKEN) return;
@@ -364,21 +332,11 @@ async function pullAlleLeden() {
     }
   }
 
-  await stuurBericht({
-    embeds: [{
-      title: "📦 Pull klaar",
-      color: 0x00bfff,
-      description:
-        `Opgeslagen leden: **${keys.length}**\n` +
-        `Nieuw toegevoegd: **${tel.nieuw}**\n` +
-        `Zaten er al in: **${tel.alLid}**\n` +
-        `Server-limiet bereikt (100 servers): **${tel.serverLimiet}**\n` +
-        `Token ongeldig (moeten opnieuw verifiëren): **${tel.ongeldig}**\n` +
-        `Overig mislukt: **${tel.mislukt}**`,
-      timestamp: new Date().toISOString(),
-      footer: { text: SERVER_NAAM },
-    }],
-  });
+  // Pull-rapport staat alleen nog in de Render-logs en op /admin, niet meer in Discord
+  console.log(
+    `Pull klaar — opgeslagen: ${keys.length}, nieuw: ${tel.nieuw}, al lid: ${tel.alLid}, ` +
+    `server-limiet: ${tel.serverLimiet}, ongeldig: ${tel.ongeldig}, overig mislukt: ${tel.mislukt}`
+  );
 }
 
 let pullBezig = false;
@@ -391,18 +349,18 @@ app.get("/pull", async (req, res) => {
       tekst: "Deze pagina is alleen voor admins.",
     }));
   }
-  if (!NEW_GUILD_ID || !UPSTASH_URL || !UPSTASH_TOKEN) {
+  if (!UPSTASH_URL || !UPSTASH_TOKEN) {
     return res.status(500).send(pagina({
       icoon: "fout", fout: true,
       titel: "Instellingen ontbreken",
-      tekst: "NEW_GUILD_ID, UPSTASH_URL of UPSTASH_TOKEN ontbreekt in Render.",
+      tekst: "UPSTASH_URL of UPSTASH_TOKEN ontbreekt in Render.",
     }));
   }
   if (pullBezig) {
     return res.send(pagina({
       icoon: "schild",
       titel: "Pull bezig",
-      tekst: "Er loopt al een pull. Het resultaat komt in je logkanaal zodra hij klaar is.",
+      tekst: "Er loopt al een pull. Ververs het dashboard zodra hij klaar is.",
     }));
   }
 
@@ -421,7 +379,7 @@ app.get("/pull", async (req, res) => {
   res.send(pagina({
     icoon: "ok",
     titel: "Pull gestart",
-    tekst: `${aantal} opgeslagen leden worden naar de nieuwe server gezet. Je kunt dit venster sluiten, het resultaat komt in je logkanaal.`,
+    tekst: `${aantal} opgeslagen leden worden naar de nieuwe server gezet. Je kunt dit venster sluiten, het resultaat zie je op het dashboard.`,
   }));
 });
 
@@ -491,12 +449,10 @@ app.get("/admin", async (req, res) => {
         const r = await fetch(`${API}/guilds/${GUILD_ID}/members/${zoekId}`, { headers: { Authorization: `Bot ${BOT_TOKEN}` } });
         if (r.ok) lidHoofd = await r.json();
       } catch { /* negeren */ }
-      if (NEW_GUILD_ID) {
-        try {
-          const r = await fetch(`${API}/guilds/${NEW_GUILD_ID}/members/${zoekId}`, { headers: { Authorization: `Bot ${BOT_TOKEN}` } });
-          if (r.ok) lidNieuw = await r.json();
-        } catch { /* negeren */ }
-      }
+      try {
+        const r = await fetch(`${API}/guilds/${NEW_GUILD_ID}/members/${zoekId}`, { headers: { Authorization: `Bot ${BOT_TOKEN}` } });
+        if (r.ok) lidNieuw = await r.json();
+      } catch { /* negeren */ }
       zoekResultaat = {
         id: zoekId,
         pullbaar: !!raw,
@@ -515,11 +471,12 @@ app.get("/admin", async (req, res) => {
   const key = encodeURIComponent(req.query.key);
 
   const instellingen = {
-    CLIENT_ID, CLIENT_SECRET, BOT_TOKEN, GUILD_ID, REDIRECT_URI, LOG_CHANNEL_ID,
-    UPSTASH_URL, UPSTASH_TOKEN, ADMIN_KEY, NEW_GUILD_ID, NEW_ROLE_ID,
+    CLIENT_ID, CLIENT_SECRET, BOT_TOKEN, GUILD_ID, REDIRECT_URI,
+    UPSTASH_URL, UPSTASH_TOKEN, ADMIN_KEY, NEW_ROLE_ID,
   };
   const chips = Object.entries(instellingen)
     .map(([naam, waarde]) => `<span class="chip${waarde ? "" : " uit"}">${waarde ? "✅" : "❌"} ${naam}</span>`)
+    .concat(`<span class="chip">✅ NEW_GUILD_ID (vast: ${NEW_GUILD_ID})</span>`)
     .join("");
 
   const tegel = (waarde, label) => `<div class="tegel"><b>${esc(waarde)}</b><span>${esc(label)}</span></div>`;
@@ -691,7 +648,6 @@ app.get("/callback", async (req, res) => {
     await check(await fetch(`${memberUrl}/roles/${ROL_WEG}`, { method: "DELETE", headers: botHeaders }), "Rol weghalen");
 
     await bewaarTokens(user.id, tokenData);
-    await logVerificatie(user);
     await registreer(user);
 
     return res.send(pagina({

@@ -29,6 +29,7 @@ const MAX_DAGEN = 3650;
 const WARN_BIJ = 3; // vanaf zoveel dagen over wordt het bericht geel
 
 const CMD = '!hostingtijd';
+const KANAAL_ID = '1573341802432303155'; // hosting-berichten komen ook in dit kanaal ('' = uit)
 const KEY = 'ts:hosting';
 const FILE = './hosting-data.json';
 const UP_URL = process.env.UPSTASH_URL;
@@ -127,6 +128,19 @@ async function stuurDM(client, userId, payload) {
   } catch { return false; }
 }
 
+// Zelfde bericht ook in het hosting-kanaal (met ping), zodat het ook werkt als DM's dicht staan
+async function stuurKanaal(client, userId, payload) {
+  if (!KANAAL_ID) return false;
+  try {
+    const ch = await client.channels.fetch(KANAAL_ID);
+    await ch.send({ ...payload, content: `<@${userId}>`, allowedMentions: { users: [userId] } });
+    return true;
+  } catch (e) {
+    console.error('[hosting] kanaalbericht mislukt:', e.message);
+    return false;
+  }
+}
+
 // ---------- Registratie ----------
 export default function setupHosting(client) {
   // Dagelijkse controle: elke 5 minuten kijken wie een bericht moet krijgen.
@@ -140,6 +154,7 @@ export default function setupHosting(client) {
       // verlopen
       if (nu >= h.endsAt) {
         await stuurDM(client, userId, verlopenBericht());
+        await stuurKanaal(client, userId, verlopenBericht());
         if (ownerId()) await stuurDM(client, ownerId(), { content: `⏰ De hosting-tijd van <@${userId}> is verlopen.`, allowedMentions: { parse: [] } });
         delete data[userId];
         veranderd = true;
@@ -148,6 +163,7 @@ export default function setupHosting(client) {
       // dagelijks bericht
       if (nu >= h.nextAt) {
         await stuurDM(client, userId, statusBericht(h));
+        await stuurKanaal(client, userId, statusBericht(h));
         while (h.nextAt <= nu) h.nextAt += DAG;
         veranderd = true;
       }
@@ -163,7 +179,7 @@ export default function setupHosting(client) {
       if (m.author.bot || !m.guild || !m.member) return;
       const [cmd, ...args] = m.content.trim().split(/\s+/);
       if (cmd.toLowerCase() !== CMD) return;
-      if (!isStaff(m.member)) return;
+      if (!isStaff(m.member)) return say(m, '⛔ Alleen staff kan dit commando gebruiken.');
       await load();
 
       const sub = (args[0] || '').toLowerCase();
@@ -220,12 +236,14 @@ export default function setupHosting(client) {
       data[id] = h;
       await save();
 
+      // meteen versturen: DM + hosting-kanaal
       const gelukt = await stuurDM(client, id, statusBericht(h, { nieuw: !optellen, verlengd: optellen }));
+      const inKanaal = await stuurKanaal(client, id, statusBericht(h, { nieuw: !optellen, verlengd: optellen }));
       const e = new EmbedBuilder().setColor(gelukt ? COLOR : WARN_COLOR)
         .setTitle(optellen ? '✅ Hosting verlengd' : '✅ Hosting-tijd ingesteld')
         .setDescription(
           `<@${id}> heeft nu **${dagTekst(dagenOver(h))}** hosting-tijd (tot <t:${unix(h.endsAt)}:D>).\n` +
-          `Elke dag krijgt die persoon een DM met de resterende dagen.` +
+          `Er is meteen een bericht gestuurd${inKanaal ? ` (ook in <#${KANAAL_ID}>)` : ''}. Elke dag volgt een update met de resterende dagen.` +
           (gelukt ? '' : '\n\n⚠️ Ik kon geen DM sturen (DM\'s staan uit). De berichten worden wel gewoon geprobeerd.')
         );
       return m.reply({ embeds: [e], allowedMentions: { parse: [], repliedUser: false } });

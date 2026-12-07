@@ -557,6 +557,7 @@ const COMMANDS = [
   { cat: '🎁 Giveaway', name: 'giveaway', external: true, prefix: '!', usage: 'giveaway <duur> <winnaars> <prijs>', desc: 'Start een giveaway, bijv. `!giveaway 24h 1 Gratis Small Custom Bot`' },
   { cat: '🎁 Giveaway', name: 'gend', external: true, prefix: '!', usage: 'gend <berichtId>', desc: 'Beëindigt een giveaway meteen' },
   { cat: '🎁 Giveaway', name: 'reroll', external: true, prefix: '!', usage: 'reroll <berichtId> [nummer]', desc: 'Nieuwe winnaar loten (bij meerdere winnaars: welk nummer)' },
+  { cat: '🖥️ Hosting', name: 'hostingtijd', external: true, prefix: '!', usage: 'hostingtijd <@lid> <dagen>', desc: 'Geeft een klant hosting-tijd; die krijgt elke dag een DM met de resterende dagen. Ook: `+<dagen>` erbij, `stop <@lid>` en `lijst`' },
   { cat: '🧰 Overig', name: 'embed', usage: 'embed', desc: 'Opent de embed generator' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },

@@ -4,6 +4,7 @@ import setupStats from "./stats.js";
 import setupGiveaway from "./giveaway.js";
 import setupStaff from "./staff.js";
 import setupLevels from './levels.js';
+import setupHosting from './hosting.js';
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
@@ -117,7 +118,7 @@ if (!DISCORD_TOKEN || !GROQ_API_KEY || !CHANNEL_ID) {
   setupGiveaway(client); // giveaways (!giveaway, !gend, !reroll)
   setupStaff(client);    // staff-paneel (!staff)
   setupLevels(client);   // level-systeem (!rank, !top, !rewards, !coupons)
-
+  setupHosting(client);  // hosting-tijd (!hostingtijd)
   const lastUsed = new Map();   // userId -> tijdstip laatste vraag
   const geheugen = new Map();   // userId -> { berichten: [], tijd }
   const bezig = new Set();      // gebruikers waarvan de vraag nog loopt

@@ -1,8 +1,8 @@
-// staff.js — Staff-paneel v3 voor TS SERVICES (discord.js v14)
+// staff.js — Staff-paneel v4 voor TS SERVICES (discord.js v14)
 // Gebruik: import setupStaff from './staff.js';  setupStaff(client);
 // Commando: !staff  (paneel)  en  -help  (alle staff-commando's)
 //
-// v3: uitgebreide Instellingen, staff-commando's met prefix '-' en een Commando's-onderdeel in het menu.
+// v4: embed generator (menu + -embed), giveaway-commando's in de commandolijst en een extra eigenaar.
 //
 // Environment variables (Render):
 //   OWNER_ID / OWNER_ID1        -> eigenaar(s): omzet, verwijderen en instellingen
@@ -16,9 +16,12 @@ import {
   TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
 } from 'discord.js';
 import fs from 'fs';
+import { embedView, setupEmbedGen } from './embedgen.js';
 
 const COLOR = 0x00BFFF;
-const OWNER_IDS = `${process.env.OWNER_ID || ''},${process.env.OWNER_ID1 || ''}`.split(',').map(s => s.trim()).filter(Boolean);
+// Vaste eigenaars (naast OWNER_ID / OWNER_ID1 uit Render). Mag een gebruikers-ID of een rol-ID zijn.
+const EXTRA_OWNER_IDS = ['1225090851353657490'];
+const OWNER_IDS = `${process.env.OWNER_ID || ''},${process.env.OWNER_ID1 || ''},${EXTRA_OWNER_IDS.join(',')}`.split(',').map(s => s.trim()).filter(Boolean);
 // Zelfde staff-rol, bestelkanaal en ticketcategorie als in orders.js (met env als override)
 const STAFF_ROLE_IDS = `${process.env.STAFF_ROLE_IDS || ''},1574053745938014310`.split(',').map(s => s.trim()).filter(Boolean);
 const ENV_LOG_CHANNEL_ID = process.env.STAFF_LOG_CHANNEL_ID;
@@ -110,7 +113,7 @@ async function save() {
   } catch (e) { console.error('[staff] opslaan mislukt:', e.message); }
 }
 
-// Wordt door welcome.js en automod.js gebruikt
+// Wordt door welcome.js, automod.js en giveaway.js gebruikt
 export { addLog, save as saveData, isStaff, isOwner, doAction, OWNER_IDS, TICKET_CATEGORY_ID };
 export async function getSettings() {
   await load();
@@ -120,8 +123,9 @@ export async function getSettings() {
 // ---------- Helpers ----------
 const eur = n => `€${Number(n).toFixed(2).replace('.', ',')}`;
 const total = () => data.sales.reduce((s, x) => s + x.amount, 0);
-const isOwner = m => OWNER_IDS.includes(m.id);
-const isStaff = m => isOwner(m) || m.permissions?.has('Administrator') || m.roles?.cache.some(r => STAFF_ROLE_IDS.includes(r.id));
+// Eigenaar = gebruikers-ID in OWNER_IDS (of een rol met zo'n ID)
+const isOwner = m => !!m && (OWNER_IDS.includes(m.id) || !!m.roles?.cache?.some(r => OWNER_IDS.includes(r.id)));
+const isStaff = m => !!m && (isOwner(m) || m.permissions?.has('Administrator') || m.roles?.cache.some(r => STAFF_ROLE_IDS.includes(r.id)));
 const ts = d => `<t:${Math.floor(new Date(d).getTime() / 1000)}:R>`;
 const parseAmount = s => { const n = parseFloat(String(s).replace(',', '.').replace('€', '')); return Number.isFinite(n) && n >= 0 ? n : null; };
 const logChannelId = () => data?.settings?.logChannel || ENV_LOG_CHANNEL_ID;
@@ -235,7 +239,8 @@ function mainView(guild, member) {
       { name: '📦  Bestellingen', value: 'Live overzicht van bestellingen en voortgang uit het ticketsysteem.' },
       { name: '✅  To-do', value: `Takenlijst voor het team. **${openTodos}** open.` },
       { name: '💰  Opbrengst', value: 'Overzicht van de verkopen. Alleen de eigenaar kan dit aanpassen.' },
-      { name: '⌨️  Commando\'s', value: `Alle staff-commando's met prefix \`${PREFIX}\` (purge, lock, warn, ban...).` },
+      { name: '🧩  Embed generator', value: 'Maak een embed met preview en stuur hem naar een kanaal.' },
+      { name: '⌨️  Commando\'s', value: `Alle staff-commando's met prefix \`${PREFIX}\` (purge, lock, warn, ban...) en de giveaway-commando's.` },
       { name: '⚙️  Instellingen', value: 'Welkom, moderatie, kanalen en limieten.' },
       { name: '📜  Logs', value: 'De laatste acties van het team.' },
     )
@@ -248,6 +253,7 @@ function mainView(guild, member) {
     { label: 'Bestellingen', value: 'orders', emoji: '📦', description: 'Bestellingen en voortgang (live)' },
     { label: 'To-do', value: 'todo', emoji: '✅', description: 'Takenlijst van het team' },
     { label: 'Opbrengst', value: 'revenue', emoji: '💰', description: 'Verkopen en omzet' },
+    { label: 'Embed generator', value: 'embed', emoji: '🧩', description: 'Embeds maken en versturen' },
     { label: "Commando's", value: 'commands', emoji: '⌨️', description: 'Alle staff-commando\'s' },
     { label: 'Instellingen', value: 'settings', emoji: '⚙️', description: 'Welkom, moderatie, kanalen, limieten' },
     { label: 'Logs', value: 'logs', emoji: '📜', description: 'Laatste staff-acties' },
@@ -525,6 +531,8 @@ async function doAction(i, action, userId, reason, minutes) {
 }
 
 // ---------- Staff-commando's (prefix -) ----------
+// external: true  -> wordt door een ander bestand afgehandeld (alleen weergegeven in de lijst)
+// prefix          -> afwijkende prefix voor die commando's (bijv. '!' voor giveaway)
 const COMMANDS = [
   { cat: '🧹 Kanaal', name: 'purge', usage: 'purge <aantal> [@lid]', desc: 'Verwijdert berichten (optioneel alleen van één lid)' },
   { cat: '🧹 Kanaal', name: 'lock', usage: 'lock [reden]', desc: 'Sluit dit kanaal voor iedereen' },
@@ -546,6 +554,10 @@ const COMMANDS = [
   { cat: '🎚️ Levels', name: 'coupon', external: true, usage: 'coupon <check|use> <code>', desc: 'Controleert een coupon of markeert hem als gebruikt' },
   { cat: '🎚️ Levels', name: 'coupon-give', external: true, usage: 'coupon give <@lid> <korting <%>|gratis <product>>', desc: 'Geeft handmatig een coupon (staff)' },
   { cat: '🎚️ Levels', name: 'boost', external: true, usage: 'boost <x> <uren>', desc: 'Start een xp-boost, bijv. `boost 2 24` (alleen eigenaar). Ook: `boost uit` en `boost status`' },
+  { cat: '🎁 Giveaway', name: 'giveaway', external: true, prefix: '!', usage: 'giveaway <duur> <winnaars> <prijs>', desc: 'Start een giveaway, bijv. `!giveaway 24h 1 Gratis Small Custom Bot`' },
+  { cat: '🎁 Giveaway', name: 'gend', external: true, prefix: '!', usage: 'gend <berichtId>', desc: 'Beëindigt een giveaway meteen' },
+  { cat: '🎁 Giveaway', name: 'reroll', external: true, prefix: '!', usage: 'reroll <berichtId> [nummer]', desc: 'Nieuwe winnaar loten (bij meerdere winnaars: welk nummer)' },
+  { cat: '🧰 Overig', name: 'embed', usage: 'embed', desc: 'Opent de embed generator' },
   { cat: '🧰 Overig', name: 'say', usage: 'say <tekst>', desc: 'Laat de bot iets zeggen' },
   { cat: '🧰 Overig', name: 'ping', usage: 'ping', desc: 'Toont de ping van de bot' },
   { cat: '🧰 Overig', name: 'help', usage: 'help', desc: 'Toont deze lijst', alias: ['commands', 'cmds'] },
@@ -553,11 +565,11 @@ const COMMANDS = [
 
 function commandsEmbed() {
   const embed = new EmbedBuilder().setColor(COLOR).setTitle("📖 Staff commando's")
-    .setDescription(`Prefix: \`${PREFIX}\`  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.\nLeden gebruiken \`/rank\`, \`/top\`, \`/rewards\`, \`/coupons\` en \`!info\`.`);
+    .setDescription(`Prefix: \`${PREFIX}\` (giveaway: \`!\`)  •  \`<>\` verplicht  •  \`[]\` optioneel\nAlleen voor staff. Het paneel open je met \`!staff\`.\nLeden gebruiken \`/rank\`, \`/top\`, \`/rewards\`, \`/coupons\` en \`!info\`.`);
   for (const cat of [...new Set(COMMANDS.map(c => c.cat))]) {
     embed.addFields({
       name: cat,
-      value: COMMANDS.filter(c => c.cat === cat).map(c => `\`${PREFIX}${c.usage}\`\n└ ${c.desc}`).join('\n'),
+      value: COMMANDS.filter(c => c.cat === cat).map(c => `\`${c.prefix ?? PREFIX}${c.usage}\`\n└ ${c.desc}`).join('\n'),
     });
   }
   return embed;
@@ -573,6 +585,7 @@ const ephemeralNote = async (ch, text) => { const r = await ch.send({ content: t
 const HANDLERS = {
   async help(m) { return m.reply({ embeds: [commandsEmbed()], allowedMentions: { repliedUser: false } }); },
   async ping(m, a, d, client) { return say(m, `🏓 ${Math.round(client.ws.ping)} ms`); },
+  async embed(m) { return m.reply({ ...embedView(m.author.id, m.channel.id), allowedMentions: { repliedUser: false } }); },
 
   async purge(m, args, d) {
     const max = data.settings.purgeMax || 100;
@@ -742,6 +755,9 @@ export default function setupStaff(client) {
   // automod (anti-link / anti-spam) start automatisch mee
   import('./automod.js').then(mod => mod.default(client)).catch(e => console.error('[staff] automod laden mislukt:', e));
 
+  // embed generator (customIds "eg:")
+  setupEmbedGen(client, { isStaff, log: async (guild, text) => { await load(); return addLog(guild, text); } });
+
   client.on('messageCreate', async (m) => {
     if (m.author.bot || !m.guild || !m.member) return;
     const content = m.content.trim();
@@ -757,7 +773,7 @@ export default function setupStaff(client) {
     const name = (args.shift() || '').toLowerCase();
     const def = COMMANDS.find(c => c.name === name || c.alias?.includes(name));
     if (!def || !isStaff(m.member)) return;
-    if (def.external) return; // wordt door levels.js afgehandeld
+    if (def.external) return; // wordt door levels.js / giveaway.js afgehandeld
     await load();
     if (!data.settings.commandsEnabled && !isOwner(m.member)) return say(m, '⛔ Staff-commando\'s staan uit (Instellingen).');
     try {
@@ -786,6 +802,7 @@ export default function setupStaff(client) {
         if (v === 'orders') { await i.deferUpdate(); return i.editReply(await ordersView(i.guild)); }
         if (v === 'todo') return i.update(todoView());
         if (v === 'revenue') return i.update(revenueView(i.member));
+        if (v === 'embed') return i.update(embedView(i.user.id, i.channelId));
         if (v === 'commands') return i.update(commandsView());
         if (v === 'settings') return i.update(settingsView(i.guild, i.member));
         if (v === 'logs') return i.update(logsView());

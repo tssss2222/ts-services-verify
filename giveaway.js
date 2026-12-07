@@ -1,6 +1,7 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, PermissionFlagsBits } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "discord.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { isStaff } from "./staff.js";
 
 /* ============================================================
  *  INSTELLINGEN
@@ -370,7 +371,7 @@ export default function setupGiveaway(client) {
       const [cmd, ...args] = m.content.trim().split(/\s+/);
       const uitvoeren = commandos.get(cmd.toLowerCase());
       if (!uitvoeren) return;
-      if (!m.member?.permissions.has(PermissionFlagsBits.ManageGuild)) return;
+      if (!isStaff(m.member)) return; // alle staff en eigenaars (zie staff.js)
 
       const antwoord = (content) => m.reply({ content, allowedMentions: { repliedUser: false } });
       await uitvoeren({ m, args, antwoord });

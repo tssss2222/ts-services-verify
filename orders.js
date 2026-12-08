@@ -167,7 +167,14 @@ const haalMand = (userId) => {
   return m.items;
 };
 
-const isStaff = (i) => Boolean(i.memberPermissions?.has(P.ManageMessages));
+// staff = "Berichten beheren" of de staff-rol (STAFF_ROLE_ID)
+const isStaff = (i) => {
+  if (i.memberPermissions?.has(P.ManageMessages)) return true;
+  if (!STAFF_ROLE_ID) return false;
+  const rollen = i.member?.roles;
+  // roles is een RoleManager (met cache) of een array met rol-id's, afhankelijk van of de server in de cache zit
+  return Array.isArray(rollen) ? rollen.includes(STAFF_ROLE_ID) : Boolean(rollen?.cache?.has(STAFF_ROLE_ID));
+};
 const veld = (embed, naam) => embed?.fields?.find((f) => f.name === naam)?.value;
 const quote = (tekst) => `> ${tekst.replace(/\n/g, "\n> ")}`.slice(0, 1000);
 const tijd = (d) =>

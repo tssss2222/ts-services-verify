@@ -14,6 +14,7 @@ import {
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { cfg, laadCfg, saveCfg } from "./ticketcfg.js";
 
 // ====== INSTELLEN ======
 const ORDERS_CHANNEL = "1576724799495868536";   // nieuwe bestellingen (staff)
@@ -33,8 +34,8 @@ const GEEL = 0xfee75c;  // reviews
 const GROEN = 0x57f287; // geaccepteerd
 const ROOD = 0xed4245;  // afgewezen
 
-// Categorieën in het paneel
-const CATEGORIES = [
+// Categorieën in het paneel (aanpasbaar via staff-menu > Ticketsysteem)
+export const CATEGORIES = [
   { key: "bestellen", naam: "Bestellen", kort: "Bestel een van onze diensten", uitleg: "Voor het bestellen van onze diensten.", emoji: "🛒" },
   { key: "vragen", naam: "Vragen", kort: "Stel je vraag aan ons team", uitleg: "Voor vragen, problemen of hulp.", emoji: "❓", extraLabel: "Onderwerp (optioneel)", extraHint: "Bijvoorbeeld: prijzen, levertijd, werkwijze" },
   { key: "partnerschap", naam: "Partnerschap", kort: "Samenwerken met TS SERVICES", uitleg: "Voor partnerships en samenwerkingen.", emoji: "🤝", extraLabel: "Link naar je server of project", extraHint: "Bijvoorbeeld: een Discord-uitnodiging of website" },
@@ -49,7 +50,7 @@ const CATEGORIES = [
 // De naam van een categorie (bijv. "Instagram") komt voor de productnaam te staan: "Instagram Volgers".
 const opt = (aantal, cents) => ({ aantal, cents });
 
-const SHOP = [
+export const SHOP = [
   {
     naam: "Custom Bots", emoji: "🤖", kort: "Eigen bot op maat",
     items: [
@@ -125,14 +126,31 @@ const SHOP = [
   },
 ];
 
-// Betaalmethodes (eigen server-emoji's)
-const PAYMENTS = [
+// Betaalmethodes (eigen server-emoji's). Aan/uit zetten gaat via staff-menu > Ticketsysteem.
+export const PAYMENTS = [
   { key: "paypal", naam: "PayPal", emoji: { name: "emoji_7", id: "1574050707835981936" }, tekst: "<:emoji_7:1574050707835981936>" },
   { key: "tikkie", naam: "Tikkie", emoji: { name: "emoji_5", id: "1574020607492882544" }, tekst: "<:emoji_5:1574020607492882544>" },
   { key: "gift", naam: "Discord Gift", emoji: { name: "emoji_5", id: "1574020558671183963" }, tekst: "<:emoji_5:1574020558671183963>" },
   { key: "giftcard", naam: "Giftcard", emoji: { name: "emoji_4", id: "1574020327913295902" }, tekst: "<:emoji_4:1574020327913295902>" },
 ];
 // =======================
+
+// ----- instellingen uit het staff-menu (ticketcfg.js) -----
+export const naarEmoji = (e) => {
+  const m = /^<(a?):(\w+):(\d+)>$/.exec(String(e || ""));
+  return m ? { name: m[2], id: m[3], animated: m[1] === "a" } : e || "💳";
+};
+export const alleBetalingen = () => [
+  ...PAYMENTS,
+  ...cfg.customPayments.map((p) => ({ key: p.key, naam: p.naam, emoji: naarEmoji(p.emoji), tekst: p.emoji || "💳" })),
+];
+const betalingen = () => alleBetalingen().filter((p) => !cfg.paymentsOff.includes(p.key));
+export const alleCats = () => [
+  ...CATEGORIES.map((c) => ({ ...c, ...(cfg.catOverride[c.key] || {}) })),
+  ...cfg.customCats.map((c) => ({ extraLabel: "Onderwerp (optioneel)", extraHint: "Waar gaat het ongeveer over?", ...c })),
+];
+const cats = () => alleCats().filter((c) => !cfg.catsOff.includes(c.key));
+const shopZichtbaar = (c) => !cfg.shopOff.includes(c.naam);
 
 const P = PermissionFlagsBits;
 const geenPings = { parse: [] };
@@ -270,11 +288,11 @@ const panelMenu = () =>
       .setCustomId("p_select")
       .setPlaceholder("Kies een categorie")
       .addOptions(
-        CATEGORIES.map((c) => ({
+        cats().map((c) => ({
           label: c.naam,
           value: c.key,
           description: c.kort.slice(0, 55),
-          emoji: c.emoji,
+          emoji: naarEmoji(c.emoji),
         }))
       )
   );
@@ -296,17 +314,26 @@ const bannerBestand = () => {
 const panelEmbed = (metBanner) => {
   const embed = new EmbedBuilder()
     .setColor(KLEUR)
-    .setTitle("<:emoji_2:1573846052879212544> Ticket Panel")
+    .setTitle(cfg.panel.title || "<:emoji_2:1573846052879212544> Ticket Panel")
     .setDescription(
-      `> Welkom bij de ticketservice van **TS SERVICES**!\n` +
-        `> \n` +
-        `> Heb je een vraag, wil je een bestelling plaatsen of heb je hulp nodig? Open hieronder eenvoudig een ticket.\n\n` +
-        CATEGORIES.map((c) => `**${c.naam}**\n${c.uitleg}`).join("\n\n") +
-        `\n\n> Kies hieronder het juiste ticket en ons team helpt je zo snel mogelijk!`
+      (cfg.panel.intro ||
+        `> Welkom bij de ticketservice van **TS SERVICES**!\n` +
+          `> \n` +
+          `> Heb je een vraag, wil je een bestelling plaatsen of heb je hulp nodig? Open hieronder eenvoudig een ticket.`) +
+        `\n\n` +
+        cats().map((c) => `**${c.naam}**\n${c.uitleg}`).join("\n\n") +
+        `\n\n` +
+        (cfg.panel.outro || `> Kies hieronder het juiste ticket en ons team helpt je zo snel mogelijk!`)
     );
   if (BANNER_URL) embed.setImage(BANNER_URL);
   else if (metBanner) embed.setImage(`attachment://${BANNER_BESTAND}`);
   return embed;
+};
+
+// complete paneelbericht (wordt ook door ticketgen.js gebruikt om het paneel te plaatsen/verversen)
+export const panelPayload = () => {
+  const banner = BANNER_URL ? null : bannerBestand();
+  return { embeds: [panelEmbed(Boolean(banner))], components: [panelMenu()], files: banner ? [banner] : [] };
 };
 
 // ----- winkel: schermen (alles ephemeral, wordt steeds bijgewerkt) -----
@@ -319,12 +346,14 @@ const catMenu = () =>
       .setCustomId("s_cat")
       .setPlaceholder("Kies een categorie")
       .addOptions(
-        SHOP.map((c, idx) => ({
-          label: c.naam,
-          value: String(idx),
-          description: c.kort.slice(0, 100),
-          emoji: c.emoji,
-        }))
+        SHOP.map((c, idx) => ({ c, idx }))
+          .filter(({ c }) => shopZichtbaar(c))
+          .map(({ c, idx }) => ({
+            label: c.naam,
+            value: String(idx),
+            description: c.kort.slice(0, 100),
+            emoji: c.emoji,
+          }))
       )
   );
 
@@ -436,7 +465,7 @@ const betaalMenu = () =>
       .setCustomId("c_pay")
       .setPlaceholder("Kies je betaalmethode")
       .addOptions(
-        PAYMENTS.map((p) => ({
+        betalingen().map((p) => ({
           label: p.naam,
           value: p.key,
           emoji: p.emoji,
@@ -454,7 +483,7 @@ const betaalView = (i) => {
     .setDescription(
       `**Jouw bestelling**\n${s.regels}\n\n**${s.totaalTekst}**\n${s.notitie ? `${s.notitie}\n` : ""}\n` +
         `**Hoe wil je betalen?**\n` +
-        PAYMENTS.map((p) => `> ${betaalTekst(p)}`).join("\n") +
+        betalingen().map((p) => `> ${betaalTekst(p)}`).join("\n") +
         `\n\n*Na je keuze vul je kort in wat je precies wilt, daarna plaatsen we je bestelling.*`
     );
   const terug = new ActionRowBuilder().addComponents(
@@ -736,13 +765,12 @@ export default function setupOrders(client) {
       if (m.author.bot || !m.guild) return;
       if (m.content.trim().toLowerCase() !== PANEL_COMMAND) return;
       if (!m.member?.permissions.has(P.ManageGuild)) return;
+      await laadCfg();
       await m.delete().catch(() => {});
-      const banner = BANNER_URL ? null : bannerBestand();
-      await m.channel.send({
-        embeds: [panelEmbed(Boolean(banner))],
-        components: [panelMenu()],
-        files: banner ? [banner] : [],
-      });
+      const bericht = await m.channel.send(panelPayload());
+      // onthouden, zodat het staff-menu dit paneel kan verversen
+      cfg.panelMsg = { channelId: m.channel.id, messageId: bericht.id };
+      await saveCfg();
     } catch (err) {
       console.error("[orders] Paneel plaatsen mislukt:", err);
     }
@@ -750,9 +778,11 @@ export default function setupOrders(client) {
 
   client.on("interactionCreate", async (i) => {
     try {
+      await laadCfg();
+
       // ===== Paneel: categorie gekozen =====
       if (i.isStringSelectMenu() && i.customId === "p_select") {
-        const c = CATEGORIES.find((x) => x.key === i.values[0]);
+        const c = cats().find((x) => x.key === i.values[0]);
         // keuze in het paneel weer leeg maken, zodat het menu steeds opnieuw bruikbaar is
         const reset = () => i.message.edit({ components: [panelMenu()] }).catch(() => {});
 
@@ -774,8 +804,8 @@ export default function setupOrders(client) {
           return reset();
         }
 
-        // Vragen, Partnerschap, Overig: formulier openen
-        const modal = new ModalBuilder().setCustomId(`p_modal_${c.key}`).setTitle(c.naam);
+        // Vragen, Partnerschap, Overig en eigen categorieën: formulier openen
+        const modal = new ModalBuilder().setCustomId(`p_modal_${c.key}`).setTitle(c.naam.slice(0, 45));
         modal.addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
@@ -790,20 +820,20 @@ export default function setupOrders(client) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId("extra")
-              .setLabel(c.extraLabel.slice(0, 45))
-              .setPlaceholder(c.extraHint.slice(0, 100))
+              .setLabel((c.extraLabel || "Onderwerp (optioneel)").slice(0, 45))
+              .setPlaceholder((c.extraHint || "Waar gaat het ongeveer over?").slice(0, 100))
               .setStyle(TextInputStyle.Short)
               .setMaxLength(200)
-              .setRequired(c.key === "partnerschap")
+              .setRequired(c.key === "partnerschap" || Boolean(c.extraVerplicht))
           )
         );
         await i.showModal(modal);
         return reset();
       }
 
-      // ===== Formulier Vragen / Partnerschap / Overig: direct ticket maken =====
+      // ===== Formulier Vragen / Partnerschap / Overig / eigen: direct ticket maken =====
       if (i.isModalSubmit() && i.customId.startsWith("p_modal_")) {
-        const c = CATEGORIES.find((x) => x.key === i.customId.slice("p_modal_".length));
+        const c = cats().find((x) => x.key === i.customId.slice("p_modal_".length));
         if (!c || !i.guild) return i.reply({ content: "Er ging iets mis, probeer het opnieuw.", ephemeral: true });
 
         const open = openTicket(i.guild, i.user.id);
@@ -839,7 +869,9 @@ export default function setupOrders(client) {
       // ===== Winkel: categorie gekozen =====
       if (i.isStringSelectMenu() && i.customId === "s_cat") {
         const ci = parseInt(i.values[0], 10);
-        if (!SHOP[ci]) return i.reply({ content: "Deze categorie bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+        if (!SHOP[ci] || !shopZichtbaar(SHOP[ci])) {
+          return i.reply({ content: "Deze categorie bestaat niet meer, begin opnieuw via het paneel.", ephemeral: true });
+        }
         // categorie met maar één product (Twitch, Discord): direct door naar de hoeveelheid
         if (SHOP[ci].items.length === 1) return kiesItem(i, ci, 0);
         return i.update(itemView(i, ci));
@@ -859,8 +891,8 @@ export default function setupOrders(client) {
 
       // ===== Betaalmethode gekozen: formulier openen =====
       if (i.isStringSelectMenu() && i.customId === "c_pay") {
-        const p = PAYMENTS.find((x) => x.key === i.values[0]);
-        if (!p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
+        const p = betalingen().find((x) => x.key === i.values[0]);
+        if (!p) return i.reply({ content: "Deze betaalmethode is niet meer beschikbaar, begin opnieuw via het paneel.", ephemeral: true });
         if (!haalMand(i.user.id).length) return i.update(mandView(i));
 
         const modal = new ModalBuilder().setCustomId(`c_modal_${p.key}`).setTitle("Bestelling plaatsen");
@@ -890,8 +922,8 @@ export default function setupOrders(client) {
 
       // ===== Formulier ingediend: bestelling plaatsen =====
       if (i.isModalSubmit() && i.customId.startsWith("c_modal_")) {
-        const p = PAYMENTS.find((x) => x.key === i.customId.slice("c_modal_".length));
-        if (!p) return i.reply({ content: "Er ging iets mis, begin opnieuw via het paneel.", ephemeral: true });
+        const p = betalingen().find((x) => x.key === i.customId.slice("c_modal_".length));
+        if (!p) return i.reply({ content: "Deze betaalmethode is niet meer beschikbaar, begin opnieuw via het paneel.", ephemeral: true });
 
         const mand = [...haalMand(i.user.id)];
         if (!mand.length) {

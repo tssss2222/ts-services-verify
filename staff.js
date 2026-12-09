@@ -11,6 +11,8 @@
 //   TICKET_CATEGORY_ID          -> (optioneel) categorie waar tickets in staan
 //   UPSTASH_URL / UPSTASH_TOKEN -> bewaart data na herstart
 
+import { setupTicketGen, ticketView } from './ticketgen.js';
+import { laadCfg } from './ticketcfg.js';
 import {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ModalBuilder,
   TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,

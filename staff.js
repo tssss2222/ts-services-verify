@@ -1,4 +1,3 @@
-// staff.js — Staff-paneel v4 voor TS SERVICES (discord.js v14)
 // Gebruik: import setupStaff from './staff.js';  setupStaff(client);
 // Commando: !staff  (paneel)  en  -help  (alle staff-commando's)
 //
@@ -238,6 +237,7 @@ function mainView(guild, member) {
       { name: '👥  Leden', value: 'Zoek een lid, bekijk het profiel en waarschuw, geef een timeout, kick of ban.' },
       { name: '🖥️  Server-info', value: 'Statistieken en status van de server en de bot.' },
       { name: '🎫  Tickets', value: 'Bekijk welke tickets er open staan.' },
+      { name: '⚙️  Ticketsysteem', value: 'Bouw en beheer het ticketpaneel, categorieën en betaalmethodes.' },
       { name: '📦  Bestellingen', value: 'Live overzicht van bestellingen en voortgang uit het ticketsysteem.' },
       { name: '✅  To-do', value: `Takenlijst voor het team. **${openTodos}** open.` },
       { name: '💰  Opbrengst', value: 'Overzicht van de verkopen. Alleen de eigenaar kan dit aanpassen.' },
@@ -252,6 +252,7 @@ function mainView(guild, member) {
     { label: 'Leden', value: 'members', emoji: '👥', description: 'Zoeken, waarschuwen, timeout, kick, ban' },
     { label: 'Server-info', value: 'server', emoji: '🖥️', description: 'Statistieken van de server' },
     { label: 'Tickets', value: 'tickets', emoji: '🎫', description: 'Open tickets bekijken' },
+    { label: 'Ticketsysteem', value: 'ticketgen', emoji: '⚙️', description: 'Ticketpaneel bouwen en beheren' },
     { label: 'Bestellingen', value: 'orders', emoji: '📦', description: 'Bestellingen en voortgang (live)' },
     { label: 'To-do', value: 'todo', emoji: '✅', description: 'Takenlijst van het team' },
     { label: 'Opbrengst', value: 'revenue', emoji: '💰', description: 'Verkopen en omzet' },
@@ -760,7 +761,13 @@ export default function setupStaff(client) {
 
   // embed generator (customIds "eg:")
   setupEmbedGen(client, { isStaff, log: async (guild, text) => { await load(); return addLog(guild, text); } });
-
+  setupTicketGen(client, {
+  isStaff,
+  log: async (guild, text) => {
+    await load();
+    return addLog(guild, text);
+  }
+});
   client.on('messageCreate', async (m) => {
     if (m.author.bot || !m.guild || !m.member) return;
     const content = m.content.trim();
@@ -802,6 +809,10 @@ export default function setupStaff(client) {
         if (v === 'members') return i.update(membersView());
         if (v === 'server') return i.update(serverView(i.guild, client));
         if (v === 'tickets') return i.update(ticketsView(i.guild));
+        if (v === 'ticketgen') {
+          await laadCfg();
+          return i.update(ticketView(i.guild));
+        }
         if (v === 'orders') { await i.deferUpdate(); return i.editReply(await ordersView(i.guild)); }
         if (v === 'todo') return i.update(todoView());
         if (v === 'revenue') return i.update(revenueView(i.member));

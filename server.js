@@ -1,6 +1,10 @@
 import "./ai-vragenbot.js";
 import express from "express";
 
+// Zorg dat een onverwachte fout de bot niet stilletjes laat hangen: altijd loggen
+process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e));
+process.on("uncaughtException", (e) => console.error("[uncaughtException]", e));
+
 const app = express();
 const {
   CLIENT_ID, CLIENT_SECRET, BOT_TOKEN, GUILD_ID, REDIRECT_URI,
@@ -689,10 +693,39 @@ app.get("/callback", async (req, res) => {
   }
 });
 
-// Controle: horen BOT_TOKEN en CLIENT_ID bij dezelfde applicatie?
-fetch(`${API}/oauth2/applications/@me`, { headers: { Authorization: `Bot ${BOT_TOKEN}` } })
-  .then((r) => r.json())
-  .then((a) => console.log(`Bot-app: ${a.id} | CLIENT_ID: ${CLIENT_ID} | gelijk: ${a.id === CLIENT_ID}`))
-  .catch((e) => console.error("App-check mislukt:", e.message));
+/* ---------- Opstartcontrole (diagnose) ---------- */
 
-app.listen(process.env.PORT || 3000);
+// Controle: horen BOT_TOKEN en CLIENT_ID bij dezelfde applicatie?
+// Leest eerst als tekst, zodat een HTML-pagina (Cloudflare-blokkade) duidelijk in de logs komt
+// in plaats van "Unexpected token '<'".
+async function appCheck() {
+  try {
+    const r = await fetch(`${API}/oauth2/applications/@me`, {
+      headers: { Authorization: `Bot ${BOT_TOKEN}` },
+    });
+    const t = await r.text();
+    console.log(`[app-check] HTTP ${r.status} | ${t.slice(0, 150).replace(/\s+/g, " ")}`);
+
+    if (t.trim().startsWith("<") || /cloudflare|error code: 1015|1015/i.test(t)) {
+      console.error(
+        "[app-check] Discord/Cloudflare blokkeert dit IP (Render). " +
+        "Probeer 'Clear build cache & deploy' voor een nieuw IP, of host de bot elders (Railway/Koyeb/Fly/VPS)."
+      );
+      return;
+    }
+    if (r.status === 401) {
+      console.error("[app-check] 401: BOT_TOKEN is ongeldig of gereset. Maak een nieuw token en zet het in Render.");
+      return;
+    }
+
+    const a = JSON.parse(t);
+    console.log(`Bot-app: ${a.id} | CLIENT_ID: ${CLIENT_ID} | gelijk: ${a.id === CLIENT_ID}`);
+  } catch (e) {
+    console.error("[app-check] mislukt:", e.message);
+  }
+}
+appCheck();
+
+app.listen(process.env.PORT || 3000, () => {
+  console.log(`[server] luistert op poort ${process.env.PORT || 3000}`);
+});

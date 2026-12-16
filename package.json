@@ -1,12 +1,12 @@
 {
-  "name": "ts-services-verify",
+  "name": "discord-reset-bot",
   "version": "1.0.0",
-  "type": "module",
+  "description": "Discord bot met /choosechannels, /reset en /createchannel",
+  "main": "index.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node index.js"
   },
   "dependencies": {
-    "discord.js": "^14.16.0",
-    "express": "^4.19.2"
+    "discord.js": "^14.16.3"
   }
 }

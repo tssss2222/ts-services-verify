@@ -6,7 +6,7 @@ const TRIGGER = ".reset";
 // Standaard instellingen, gelden totdat iemand ze via commando's aanpast.
 const STANDAARD_BERICHT = "reset";
 const STANDAARD_KANAAL_NAAM = "reset";
-const STANDAARD_AANTAL_KANALEN = 10;
+const STANDAARD_AANTAL_KANALEN = 100;
 const MAX_AANTAL_KANALEN = 1000; // veiligheidsgrens tegen per ongeluk 10.000 kanalen maken
 
 // OPTIONEEL: wil je dit later afschermen tot specifieke mensen?

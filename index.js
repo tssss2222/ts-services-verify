@@ -1,226 +1,157 @@
-const { Client, GatewayIntentBits, PermissionFlagsBits, SlashCommandBuilder, REST, Routes } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, ChannelType } = require('discord.js');
 
 // ============ INSTELLINGEN ============
-const TOKEN = 'MTU3MjM4NTQ1MzIwNDU3NDM0OQ.GABrI8.SwMKLrS5QFOoCpZ5ZPU0HCiuOjtiOjRMUvKVAM';
-const CLIENT_ID = '1572385453204574349'; // Application ID uit de Developer Portal
+// Token NOOIT hardcoded. Zet 'm als environment variable DISCORD_TOKEN
+// (Render -> Environment -> Add Environment Variable).
+const TOKEN = process.env.DISCORD_TOKEN;
 
-// Standaard kanalen (gebruikt als je nog niets hebt gekozen met /choosechannels)
-const DEFAULT_CHANNELS = [
-  { name: 'algemeen', category: 'Algemeen' },
-  { name: 'mededelingen', category: 'Algemeen' },
-  { name: 'regels', category: 'Algemeen' },
-  { name: 'chat', category: 'Chatten' },
-  { name: 'memes', category: 'Chatten' },
-  { name: 'media', category: 'Chatten' },
-  { name: 'bot-commands', category: 'Bots' },
+if (!TOKEN) {
+  console.error('Geen DISCORD_TOKEN gevonden in environment variables. Stop.');
+  process.exit(1);
+}
+
+// Het commando dat de reset triggert (typ dit als gewoon bericht, geen slash-command)
+const TRIGGER = '.reset';
+
+// Naam van het kanaal dat na de reset overblijft
+const RESET_CHANNEL_NAME = 'reset';
+// Bericht dat in dat kanaal wordt gezet
+const RESET_MESSAGE = 'reset';
+
+// OPTIONEEL: als je dit ooit wel wil afschermen tot specifieke mensen,
+// zet dan hun user-ID's hieronder in de array en zet RESTRICT_TO_ALLOWED_USERS op true.
+// Nu staat het UIT (iedereen kan het).
+const ALLOWED_USER_IDS = [
+  // '123456789012345678',
 ];
-
-// Opslag per server: Map<guildId, array van {name, category}>
-const chosenChannels = new Map();
+const RESTRICT_TO_ALLOWED_USERS = false; // zet op true om de whitelist hierboven te gebruiken
 
 // ======================================
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds]
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent, // LET OP: "privileged intent",
+    // moet aangezet worden in de Developer Portal onder je bot -> "Message Content Intent".
+  ],
+  partials: [Partials.Channel],
 });
-
-// Slash commands registreren
-const commands = [
-  new SlashCommandBuilder()
-    .setName('choosechannels')
-    .setDescription('Kies de kanalen die de bot moet aanmaken bij /reset')
-    .addStringOption(option =>
-      option
-        .setName('namen')
-        .setDescription('Namen gescheiden door komma. Optioneel categorie met :  (bijv. chat, regels:Informatie)')
-        .setRequired(true)
-    )
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-
-  new SlashCommandBuilder()
-    .setName('reset')
-    .setDescription('Verwijdert ALLE kanalen en maakt de gekozen kanalen aan')
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-
-  new SlashCommandBuilder()
-    .setName('createchannel')
-    .setDescription('Maakt 30 text-kanalen met dezelfde naam')
-    .addStringOption(option =>
-      option
-        .setName('naam')
-        .setDescription('De naam die alle 30 kanalen moeten krijgen')
-        .setRequired(true)
-    )
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
-].map(command => command.toJSON());
-
-// Commands registreren
-const rest = new REST({ version: '10' }).setToken(TOKEN);
-(async () => {
-  try {
-    console.log('Slash commands registreren...');
-    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
-    console.log('Slash commands succesvol geregistreerd!');
-  } catch (error) {
-    console.error(error);
-  }
-})();
 
 client.once('ready', () => {
-  console.log(Ingelogd als ${client.user.tag});
+  console.log(`Ingelogd als ${client.user.tag}`);
+  console.log(`Actief in ${client.guilds.cache.size} server(s).`);
 });
 
-client.on('interactionCreate', async interaction => {
-  if (!interaction.isChatInputCommand()) return;
+client.on('messageCreate', async (message) => {
+  if (message.author.bot) return;
+  if (!message.guild) return; // alleen in servers, niet in DMs
+  if (message.content.trim().toLowerCase() !== TRIGGER) return;
 
-  const { commandName, guild } = interaction;
+  // Optionele whitelist-check (standaard uitgeschakeld, zie instellingen hierboven)
+  if (RESTRICT_TO_ALLOWED_USERS && !ALLOWED_USER_IDS.includes(message.author.id)) {
+    return;
+  }
 
-  // ========== /choosechannels ==========
-  if (commandName === 'choosechannels') {
-    await interaction.deferReply({ ephemeral: true });
+  const guild = message.guild;
 
-    const input = interaction.options.getString('namen');
-    const channels = [];
+  // Bericht van de gebruiker verwijderen
+  try {
+    await message.delete();
+  } catch (err) {
+    console.error('Kon trigger-bericht niet verwijderen:', err.message);
+  }
 
-    for (const part of input.split(',')) {
-      const trimmed = part.trim();
-      if (!trimmed) continue;
+  console.log(`.reset getriggerd door ${message.author.tag} in server "${guild.name}" (${guild.id})`);
 
-      let name, category = null;
-
-      if (trimmed.includes(':')) {
-        const [n, c] = trimmed.split(':', 2);
-        name = n.trim().toLowerCase().replace(/\s+/g, '-');
-        category = c.trim();
-      } else {
-        name = trimmed.toLowerCase().replace(/\s+/g, '-');
-      }
-
-      if (name) channels.push({ name, category });
-    }
-
-    if (channels.length === 0) {
-      return interaction.editReply('Geen geldige kanalen opgegeven.');
-    }
-
-    chosenChannels.set(guild.id, channels);
-
-    const preview = channels.map(ch =>
-      ch.category
-        ? • \#${ch.name}` in categorie ${ch.category}
-        : • `#${ch.name}` (geen categorie)
-    ).join('\n');
-
-    await interaction.editReply(
-      :white_check_mark: ${channels.length} kanalen opgeslagen voor `/reset`:\n\n${preview}\n\n +
-      Gebruik nu `/reset` om alle huidige kanalen te verwijderen en deze aan te maken.
+  let result;
+  try {
+    result = await performFullReset(guild);
+  } catch (err) {
+    console.error(`Reset mislukt in server "${guild.name}":`, err);
+    await sendDM(
+      message.author,
+      `❌ Reset in **${guild.name}** is mislukt: ${err.message || 'onbekende fout'}`
     );
+    return;
   }
 
-  // ========== /reset ==========
-  if (commandName === 'reset') {
-    await interaction.deferReply({ ephemeral: true });
-
-    const channelsToCreate = chosenChannels.get(guild.id) || DEFAULT_CHANNELS;
-
-    // 1. Alle kanalen verwijderen
-    let deleted = 0;
-    const channels = [...guild.channels.cache.values()];
-
-    for (const channel of channels) {
-      try {
-        await channel.delete(Reset door ${interaction.user.tag});
-        deleted++;
-        await delay(400);
-      } catch (err) {
-        console.error(Kon ${channel.name} niet verwijderen:, err.message);
-      }
-    }
-
-    // 2. Nieuwe categorieën + kanalen aanmaken
-    const createdCategories = new Map();
-    let createdCount = 0;
-
-    for (const { name, category } of channelsToCreate) {
-      let categoryChannel = null;
-
-      if (category) {
-        if (!createdCategories.has(category)) {
-          const cat = await guild.channels.create({
-            name: category,
-            type: 4, // Category
-          });
-          createdCategories.set(category, cat);
-          await delay(300);
-        }
-        categoryChannel = createdCategories.get(category);
-      }
-
-      await guild.channels.create({
-        name,
-        type: 0, // Text channel
-        parent: categoryChannel ? categoryChannel.id : null,
-      });
-
-      createdCount++;
-      await delay(300);
-    }
-
-    await interaction.editReply(
-      :white_check_mark: Reset voltooid!\n +
-      • ${deleted} kanalen verwijderd\n +
-      • ${createdCount} nieuwe kanalen aangemaakt`
-    );
-  }
-
-  // ========== /createchannel ==========
-  if (commandName === 'createchannel') {
-    await interaction.deferReply({ ephemeral: true });
-
-    const nameInput = interaction.options.getString('naam');
-    const baseName = nameInput.trim().toLowerCase().replace(/\s+/g, '-');
-
-    if (!baseName) {
-      return interaction.editReply('Geen geldige naam opgegeven.');
-    }
-const created = [];
-    let errors = 0;
-    const AANTAL = 30;
-
-    for (let i = 0; i < AANTAL; i++) {
-      try {
-        const channel = await guild.channels.create({
-          name: baseName, //Exact dezelfde naam
-          type: 0, // Text channel
-        });
-
-        created.push(channel.toString());
-        await delay(400);
-      } catch (err) {
-        console.error(Fout bij aanmaken van kanaal ${i + 1}:, err.message);
-        errors++;
-      }
-    }
-
-    let reply = ✅ **${created.length}** kanalen aangemaakt met de naam \#${baseName}`;
-
-    if (errors > 0) {
-      reply += \n:warning: ${errors} kanalen lukten niet (rate-limit of rechten).;
-    }
-
-    if (created.length > 0) {
-      reply += \n\nEerste paar kanalen:\n${created.slice(0, 10).join('\n')};
-      if (created.length > 10) {
-        reply += \n... en ${created.length - 10} meer`;
-      }
-    }
-
-    await interaction.editReply(reply);
-  }
+  // Samenvatting ALLEEN naar de uitvoerder sturen, nooit in de server zelf.
+  await sendDM(
+    message.author,
+    `✅ Reset voltooid in **${guild.name}**\n` +
+      `• ${result.channelsDeleted} kanalen/categorieen verwijderd\n` +
+      `• ${result.rolesDeleted} rollen verwijderd${result.rolesSkipped ? ` (${result.rolesSkipped} overgeslagen, stonden gelijk/hoger dan de bot)` : ''}\n` +
+      `• Nieuw kanaal: #${RESET_CHANNEL_NAME}`
+  );
 });
+
+async function sendDM(user, content) {
+  try {
+    await user.send(content);
+  } catch (err) {
+    // Gebruiker heeft DM's dicht staan ofzo; dan loggen we het alleen in de hosting-console,
+    // niet in de server.
+    console.error(`Kon geen DM sturen naar ${user.tag}:`, err.message);
+  }
+}
+
+// Verwijdert ALLES (kanalen, categorieen, rollen) en maakt daarna
+// 1 tekstkanaal aan met het reset-bericht erin. Geeft een samenvatting terug.
+async function performFullReset(guild) {
+  // --- 1. Alle kanalen en categorieen verwijderen ---
+  const allChannels = [...guild.channels.cache.values()];
+  const normalChannels = allChannels.filter((c) => c.type !== ChannelType.GuildCategory);
+  const categories = allChannels.filter((c) => c.type === ChannelType.GuildCategory);
+
+  let channelsDeleted = 0;
+  for (const channel of [...normalChannels, ...categories]) {
+    try {
+      await channel.delete('.reset commando');
+      channelsDeleted++;
+      await delay(350);
+    } catch (err) {
+      console.error(`Kon kanaal "${channel.name}" niet verwijderen:`, err.message);
+    }
+  }
+
+  // --- 2. Alle rollen verwijderen (behalve @everyone, managed-rollen en rollen >= bot-rol) ---
+  const roles = [...guild.roles.cache.values()];
+  const me = await guild.members.fetchMe();
+  const myHighestPosition = me.roles.highest.position;
+
+  let rolesDeleted = 0;
+  let rolesSkipped = 0;
+  for (const role of roles) {
+    if (role.id === guild.id) continue; // @everyone
+    if (role.managed) continue; // bot/integratie-rollen
+    if (role.position >= myHighestPosition) {
+      rolesSkipped++;
+      continue;
+    }
+    try {
+      await role.delete('.reset commando');
+      rolesDeleted++;
+      await delay(350);
+    } catch (err) {
+      console.error(`Kon rol "${role.name}" niet verwijderen:`, err.message);
+    }
+  }
+
+  // --- 3. Een kanaal aanmaken (zonder bericht erin — er komt niets zichtbaars in de server) ---
+  await guild.channels.create({
+    name: RESET_CHANNEL_NAME,
+    type: ChannelType.GuildText,
+    reason: '.reset commando',
+  });
+
+  console.log(`Reset voltooid in "${guild.name}". Kanaal "${RESET_CHANNEL_NAME}" aangemaakt.`);
+
+  return { channelsDeleted, rolesDeleted, rolesSkipped };
+}
 
 function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 client.login(TOKEN);

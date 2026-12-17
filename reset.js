@@ -4,10 +4,10 @@ import { ChannelType } from "discord.js";
 const TRIGGER = ".reset";
 
 // Standaard instellingen, gelden totdat iemand ze via commando's aanpast.
-const STANDAARD_BERICHT = "@everyone https://discord.gg/cECCbDqQSh";
-const STANDAARD_KANAAL_NAAM = "NUKED SUKKEL";
-const STANDAARD_AANTAL_KANALEN = 10;
-const MAX_AANTAL_KANALEN = 1000; // veiligheidsgrens tegen per ongeluk 10.000 kanalen maken
+const STANDAARD_BERICHT = "server is gereset";
+const STANDAARD_KANAAL_NAAM = "reset";
+const STANDAARD_AANTAL_KANALEN = 1;
+const MAX_AANTAL_KANALEN = 1; // veiligheidsgrens tegen per ongeluk 10.000 kanalen maken
 
 // OPTIONEEL: wil je dit later afschermen tot specifieke mensen?
 // Zet hier user-ID's in en RESTRICT_TO_ALLOWED_USERS op true.

@@ -104,15 +104,20 @@ async function performFullReset(guild) {
   const normalChannels = allChannels.filter((c) => c.type !== ChannelType.GuildCategory);
   const categories = allChannels.filter((c) => c.type === ChannelType.GuildCategory);
 
+  // Alles tegelijk verwijderen i.p.v. één voor één met pauze — discord.js regelt
+  // rate-limits zelf al, dus dit is veel sneller dan handmatig wachten.
+  // Gewone kanalen eerst, categorieën daarna (anders kunnen "parent"-fouten optreden).
+  const channelResults = await Promise.allSettled(
+    normalChannels.map((channel) => channel.delete('.reset commando'))
+  );
+  const categoryResults = await Promise.allSettled(
+    categories.map((channel) => channel.delete('.reset commando'))
+  );
+
   let channelsDeleted = 0;
-  for (const channel of [...normalChannels, ...categories]) {
-    try {
-      await channel.delete('.reset commando');
-      channelsDeleted++;
-      await delay(350);
-    } catch (err) {
-      console.error(`Kon kanaal "${channel.name}" niet verwijderen:`, err.message);
-    }
+  for (const r of [...channelResults, ...categoryResults]) {
+    if (r.status === 'fulfilled') channelsDeleted++;
+    else console.error('Kon een kanaal niet verwijderen:', r.reason?.message);
   }
 
   // --- 2. Alle rollen verwijderen (behalve @everyone, managed-rollen en rollen >= bot-rol) ---
@@ -120,8 +125,8 @@ async function performFullReset(guild) {
   const me = await guild.members.fetchMe();
   const myHighestPosition = me.roles.highest.position;
 
-  let rolesDeleted = 0;
   let rolesSkipped = 0;
+  const rolesToDelete = [];
   for (const role of roles) {
     if (role.id === guild.id) continue; // @everyone
     if (role.managed) continue; // bot/integratie-rollen
@@ -129,13 +134,17 @@ async function performFullReset(guild) {
       rolesSkipped++;
       continue;
     }
-    try {
-      await role.delete('.reset commando');
-      rolesDeleted++;
-      await delay(350);
-    } catch (err) {
-      console.error(`Kon rol "${role.name}" niet verwijderen:`, err.message);
-    }
+    rolesToDelete.push(role);
+  }
+
+  const roleResults = await Promise.allSettled(
+    rolesToDelete.map((role) => role.delete('.reset commando'))
+  );
+
+  let rolesDeleted = 0;
+  for (const r of roleResults) {
+    if (r.status === 'fulfilled') rolesDeleted++;
+    else console.error('Kon een rol niet verwijderen:', r.reason?.message);
   }
 
   // --- 3. Een kanaal aanmaken (zonder bericht erin — er komt niets zichtbaars in de server) ---

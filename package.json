@@ -2,11 +2,13 @@
   "name": "discord-reset-bot",
   "version": "1.0.0",
   "description": "Discord bot met /choosechannels, /reset en /createchannel",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node server.js"
   },
+  "type": "module",
   "dependencies": {
-    "discord.js": "^14.16.3"
+    "discord.js": "^14.16.3",
+    "express": "^4.21.2"
   }
 }
